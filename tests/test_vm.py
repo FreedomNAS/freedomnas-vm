@@ -261,10 +261,13 @@ def test_a_missing_group_or_a_failure_does_not_stop_the_set_up_or_touch_the_reco
     assert config.get_module_config("vm")["enabled"] and config.get_user("sarah")["groups"] == []
 
 
-def test_freebsd_has_no_access_group():
-    engine, config = FakeEngine("freebsd"), FakeConfig(users=[{"username": "sarah", "groups": []}])
+def test_freebsd_gives_its_administrator_the_nvmm_group():
+    engine = FakeEngine("freebsd")
+    engine.outputs[("users", "group_exists")] = "nvmm:*:402:\n"
+    config = FakeConfig(users=[{"username": "sarah", "groups": [], "admin": True}])
     vm.setup(engine, config, "tank", "sarah")
-    assert "users.add_to_group" not in engine.actions() and vm.status(engine, config)["access_group"] is None
+    assert ("users", "add_to_group", {"username": "sarah", "group": "nvmm"}) in engine.calls
+    assert vm.status(engine, config)["access_group"] == "nvmm"
 
 
 def test_status_gives_the_page_what_it_shows(engine):

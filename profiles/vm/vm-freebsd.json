@@ -1,6 +1,6 @@
 {
   "vm": {
-    "_note": "The hypervisor of the virtual machines module: QEMU on every edition, here accelerated by NVMM (the freedomnas-nvmm kernel module), run by the module's bin/freedomnas-qemu-vm. list prints one <name><TAB>running|stopped per machine and fails when the hypervisor does not answer; configure loads nvmm at every boot. A machine's definition is QEMU's arguments, one per line, from definition_template, disk_template and nic_template; every edition gives a machine the same hardware: UEFI, virtio disks and networks in the same PCI slots, plain VGA and one serial port. access_group is empty: /dev/nvmm belongs to root. accel_check refuses vmm (bhyve), which cannot run next to nvmm. bridge_ensure keeps a permanent tap (vmhold<N>) in the bridge: without it, every machine's tap joining or leaving changes the capabilities the bridge imposes on the network card, some cards reinitialise, and the NAS loses the network for seconds.",
+    "_note": "The hypervisor of the virtual machines module: QEMU on every edition, here accelerated by NVMM (the freedomnas-nvmm kernel module), run by the module's bin/freedomnas-qemu-vm. list prints one <name><TAB>running|stopped per machine and fails when the hypervisor does not answer; configure loads nvmm at every boot. A machine's definition is QEMU's arguments, one per line, from definition_template, disk_template and nic_template; every edition gives a machine the same hardware: UEFI, virtio disks and networks in the same PCI slots, plain VGA and one serial port. access_group is nvmm: /dev/nvmm is root:nvmm 0660, the group made by freedomnas-nvmm with GID 402. accel_check refuses vmm (bhyve), which cannot run next to nvmm. bridge_ensure keeps a permanent tap (vmhold<N>) in the bridge: without it, every machine's tap joining or leaving changes the capabilities the bridge imposes on the network card, some cards reinitialise, and the NAS loses the network for seconds.",
     "backend": "QEMU with NVMM",
     "console_note": "",
     "console_note_code": "",
@@ -29,7 +29,7 @@
     "stop": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm stop {name}",
     "poweroff": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm poweroff {name}",
     "undefine": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm undefine {name}",
-    "access_group": "",
+    "access_group": "nvmm",
     "bridges_list": "ifconfig -g bridge | awk '/^fnas_bridge/'",
     "dir_ensure": "mkdir -p {path}",
     "cdrom_template": "-drive\nfile={path},media=cdrom,readonly=on,if=none,id=cd0\n-device\nide-cd,drive=cd0,bootindex=1\n",
