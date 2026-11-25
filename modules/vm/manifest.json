@@ -3,7 +3,7 @@
   "name": "Virtual machines",
   "version": "0.1.0",
   "type": "community",
-  "description": "Virtual machines on the NAS: libvirt with QEMU/KVM on Linux, vm-bhyve on FreeBSD",
+  "description": "Virtual machines on the NAS: libvirt with QEMU/KVM on Linux, QEMU with NVMM on FreeBSD",
   "entry_point": "module:VmModule",
   "supported_os": [
     "debian",

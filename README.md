@@ -1,7 +1,7 @@
 # FreedomNAS virtual machines module
 
 Community module `vm`, package `freedomnas-module-vm`: virtual machines on the
-NAS, with **libvirt and QEMU/KVM on Linux** and **vm-bhyve on FreeBSD**. The
+NAS, with **libvirt and QEMU/KVM on Linux** and **QEMU with NVMM on FreeBSD**. The
 backend comes from the edition's profile in `profiles/vm/`; the Python code
 does not know which one it is talking to.
 
@@ -21,7 +21,7 @@ The module so far:
 - On Linux, the account that runs Set up joins the `libvirt` group, to use
   `virsh` and virt-manager with its own login. It has to log out and back in
   first: a session keeps the groups it started with. The WebUI does not need
-  this, and FreeBSD has no such group: vm-bhyve is for root only.
+  this, and FreeBSD has no such group: `/dev/nvmm` is for root only.
 
 The page has the list of machines, and for the one selected a second menu.
 Summary, Hardware and Console work: create, start, shut down, power off and remove
@@ -50,8 +50,8 @@ vm:
 ```
 
 The reconciler turns each machine into the backend's own definition, using the
-templates in the edition's profile: a libvirt domain on Linux, a vm-bhyve
-`.conf` on FreeBSD. It creates a disk that is missing, never resizes or removes
+templates in the edition's profile: a libvirt domain on Linux, a file of QEMU
+arguments on FreeBSD, run by `bin/freedomnas-qemu-vm`. It creates a disk that is missing, never resizes or removes
 one, and starts a machine whose state is `up`.
 
 ## Moving a machine between editions
@@ -62,7 +62,7 @@ every edition:
 
 | Part | Standard |
 |------|----------|
-| Firmware | UEFI only: bhyve has no plain BIOS boot |
+| Firmware | UEFI only |
 | Disks and networks | virtio, disks from PCI slot 4, then networks |
 | Video and input | plain VGA, USB tablet |
 | Serial | one port |

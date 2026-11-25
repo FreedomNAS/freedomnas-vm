@@ -13,6 +13,6 @@ Architecture: all
 Depends: ${misc:Depends}, freedomnas-core (>> 0.9.12), freedomnas-webui (>> 0.9.12), libvirt-daemon-system, libvirt-clients, qemu-system-x86, qemu-utils, ovmf, dnsmasq-base
 Description: Virtual machines for FreedomNAS
  FreedomNAS community module that sets up the edition's hypervisor on a data
- pool: libvirt with QEMU/KVM on Linux, vm-bhyve on FreeBSD.
+ pool: libvirt with QEMU/KVM on Linux, QEMU with NVMM on FreeBSD.
  .
  Ships modules/vm/ and profiles/vm/ under /usr/lib/freedomnas/.

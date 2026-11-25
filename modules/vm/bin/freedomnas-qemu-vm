@@ -1,0 +1,223 @@
+#!/bin/sh
+
+set -u
+
+STATE=${FNVM_STATE:-/var/db/freedomnas/vm}
+RUN=${FNVM_RUN:-/var/run/freedomnas-vm}
+QEMU=${FNVM_QEMU:-qemu-system-x86_64}
+OS=$(uname -s)
+
+die() {
+	echo "freedomnas-qemu-vm: $*" >&2
+	exit 1
+}
+
+valid_name() {
+	case "$1" in
+	''|*[!a-z0-9_-]*|[!a-z0-9]*) die "not a machine name: $1" ;;
+	esac
+}
+
+definition() {
+	[ -e "$STATE/$1.args" ] || die "no machine named $1"
+	readlink "$STATE/$1.args" 2>/dev/null || echo "$STATE/$1.args"
+}
+
+pid_of() {
+	[ -s "$RUN/$1.pid" ] || return 1
+	pid=$(cat "$RUN/$1.pid")
+	kill -0 "$pid" 2>/dev/null || return 1
+	echo "$pid"
+}
+
+running() {
+	pid_of "$1" >/dev/null
+}
+
+qmp() {
+	python3 - "$RUN/$1.qmp" "$2" <<'EOF'
+import json, socket, sys
+sock = socket.socket(socket.AF_UNIX)
+sock.settimeout(10)
+sock.connect(sys.argv[1])
+stream = sock.makefile("rw")
+
+def ask(command):
+    stream.write(json.dumps({"execute": command}) + "\n")
+    stream.flush()
+    while True:
+        reply = json.loads(stream.readline())
+        if "return" in reply:
+            return reply["return"]
+        if "error" in reply:
+            sys.exit(reply["error"].get("desc", "QMP error"))
+
+json.loads(stream.readline())
+ask("qmp_capabilities")
+print(json.dumps(ask(sys.argv[2])))
+EOF
+}
+
+tap_create() {
+	case "$OS" in
+	FreeBSD)
+		tap=$(ifconfig tap create) || return 1
+		if ! { ifconfig "$tap" description "freedomnas-vm $1" &&
+		    ifconfig "$3" addm "$tap" && ifconfig "$tap" up; }; then
+			ifconfig "$tap" destroy
+			return 1
+		fi
+		;;
+	*)
+		tap=fnv$(printf '%s' "$2" | tr -d : | cut -c7-12)
+		ip link delete "$tap" 2>/dev/null
+		if ! { ip tuntap add dev "$tap" mode tap &&
+		    ip link set "$tap" master "$3" && ip link set "$tap" up; }; then
+			ip link delete "$tap" 2>/dev/null
+			return 1
+		fi
+		;;
+	esac
+	echo "$tap"
+}
+
+tap_destroy() {
+	case "$OS" in
+	FreeBSD) ifconfig "$1" destroy 2>/dev/null ;;
+	*) ip link delete "$1" 2>/dev/null ;;
+	esac
+}
+
+cleanup() {
+	[ -f "$RUN/$1.taps" ] || return 0
+	while read -r _mac tap; do
+		tap_destroy "$tap"
+	done <"$RUN/$1.taps"
+	rm -f "$RUN/$1.taps" "$RUN/$1.pid" "$RUN/$1.qmp" "$RUN/$1.vnc" \
+	    "$RUN/$1.serial" "$RUN/$1.argv"
+}
+
+start() {
+	vm=$1
+	valid_name "$vm"
+	file=$(definition "$vm")
+	[ -f "$file" ] || die "$vm: definition $file is missing"
+	running "$vm" && return 0
+	cleanup "$vm"
+	mkdir -p "$RUN"
+	vars=${file%.args}.vars
+
+	: >"$RUN/$vm.taps"
+	subst="s|@run@|$RUN|g; s|@vars@|$vars|g"
+	while read -r word arg1 arg2; do
+		case "$word" in
+		'#vars')
+			[ -f "$vars" ] || cp "$arg1" "$vars" ||
+			    die "$vm: cannot copy the UEFI variables from $arg1"
+			;;
+		'#tap')
+			tap=$(tap_create "$vm" "$arg1" "$arg2") || {
+				cleanup "$vm"
+				die "$vm: cannot add a network card to $arg2"
+			}
+			echo "$arg1 $tap" >>"$RUN/$vm.taps"
+			subst="$subst; s|@tap:$arg1@|$tap|g"
+			;;
+		esac
+	done <"$file"
+
+	sed -e "$subst" -e '/^[[:space:]]*$/d' -e '/^#/d' "$file" >"$RUN/$vm.argv"
+	set --
+	while IFS= read -r line; do
+		set -- "$@" "$line"
+	done <"$RUN/$vm.argv"
+
+	if ! "$QEMU" "$@" -daemonize -pidfile "$RUN/$vm.pid" \
+	    -qmp "unix:$RUN/$vm.qmp,server=on,wait=off" \
+	    -vnc "127.0.0.1:0,to=99" >"$RUN/$vm.log" 2>&1; then
+		cat "$RUN/$vm.log" >&2
+		cleanup "$vm"
+		die "$vm: QEMU did not start"
+	fi
+	port=$(qmp "$vm" query-vnc 2>/dev/null | python3 -c \
+	    'import json, sys; print(json.load(sys.stdin).get("service", ""))' 2>/dev/null)
+	sleep 1
+	if ! running "$vm"; then
+		cat "$RUN/$vm.log" >&2
+		cleanup "$vm"
+		die "$vm: QEMU stopped right after starting"
+	fi
+	[ -n "$port" ] && echo "127.0.0.1:$port" >"$RUN/$vm.vnc"
+	return 0
+}
+
+stop() {
+	valid_name "$1"
+	running "$1" || return 0
+	qmp "$1" system_powerdown >/dev/null
+}
+
+poweroff() {
+	valid_name "$1"
+	if pid=$(pid_of "$1"); then
+		qmp "$1" quit >/dev/null 2>&1 || kill "$pid"
+		tries=0
+		while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 10 ]; do
+			sleep 1
+			tries=$((tries + 1))
+		done
+		kill -0 "$pid" 2>/dev/null && kill -9 "$pid"
+	fi
+	cleanup "$1"
+}
+
+list() {
+	[ -d "$STATE" ] || return 0
+	for entry in "$STATE"/*.args; do
+		[ -e "$entry" ] || continue
+		name=$(basename "$entry" .args)
+		if running "$name"; then
+			printf '%s\trunning\n' "$name"
+		else
+			cleanup "$name"
+			printf '%s\tstopped\n' "$name"
+		fi
+	done
+}
+
+action=${1:-}
+case "$action" in
+define)
+	[ $# -eq 2 ] || die "usage: define FILE"
+	name=$(basename "$2" .args)
+	valid_name "$name"
+	[ -f "$2" ] || die "no file $2"
+	mkdir -p "$STATE"
+	ln -sf "$2" "$STATE/$name.args"
+	;;
+undefine)
+	[ $# -eq 2 ] || die "usage: undefine NAME"
+	valid_name "$2"
+	running "$2" && die "$2 is running"
+	cleanup "$2"
+	rm -f "$STATE/$2.args"
+	;;
+start|stop|poweroff)
+	[ $# -eq 2 ] || die "usage: $action NAME"
+	"$action" "$2"
+	;;
+list)
+	list
+	;;
+vnc)
+	[ $# -eq 2 ] || die "usage: vnc NAME"
+	valid_name "$2"
+	running "$2" && cat "$RUN/$2.vnc" 2>/dev/null
+	;;
+check)
+	"$QEMU" --version >/dev/null
+	;;
+*)
+	die "usage: define|undefine|start|stop|poweroff|list|vnc|check"
+	;;
+esac

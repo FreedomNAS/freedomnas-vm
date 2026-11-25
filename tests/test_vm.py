@@ -127,11 +127,15 @@ def test_libvirt_gets_the_standard_hardware():
     assert nic.find("source").get("bridge") == "fnas_bridge1" and nic.find("model").get("type") == "virtio"
 
 
-def test_vm_bhyve_gets_the_same_identity_and_hardware():
-    text = vm.definition(FakeEngine("freebsd"), "tank", "win", MACHINE)
-    assert 'loader="uefi"' in text and f'uuid="{UUID}"' in text and "cpu=2" in text and "memory=2048M" in text
-    assert 'disk1_name="disk1"' in text and 'disk1_dev="sparse-zvol"' in text
-    assert 'network0_switch="fnas_bridge1"' in text and 'network0_mac="52:54:00:aa:bb:cc"' in text
+def test_qemu_on_freebsd_gets_the_same_identity_and_hardware():
+    lines = vm.definition(FakeEngine("freebsd"), "tank", "win", MACHINE).splitlines()
+    assert ["-uuid", UUID] == lines[lines.index("-uuid"):lines.index("-uuid") + 2]
+    assert "pc,accel=nvmm" in lines and ["-smp", "2"] == lines[lines.index("-smp"):lines.index("-smp") + 2]
+    assert ["-m", "2048"] == lines[lines.index("-m"):lines.index("-m") + 2]
+    assert any(line.startswith("if=pflash") and "readonly=on" in line for line in lines)
+    assert any(line.startswith("file=/dev/zvol/tank/vm/win/disk1,") for line in lines)
+    assert "#tap 52:54:00:aa:bb:cc fnas_bridge1" in lines
+    assert any("mac=52:54:00:aa:bb:cc" in line and "virtio-net-pci" in line for line in lines)
 
 
 def test_a_new_machine_gets_an_identity_that_stays_in_its_record():
@@ -353,8 +357,12 @@ def test_libvirt_boots_the_image_first_and_the_disks_after():
     assert not list(ElementTree.fromstring(vm.definition(FakeEngine("debian"), "tank", "win", MACHINE)).iter("readonly"))
 
 
-def test_bhyve_conf_never_carries_the_image():
-    assert "a.iso" not in vm.definition(FakeEngine("freebsd"), "tank", "win", MACHINE, "/tank/vm/.iso/a.iso")
+def test_the_image_is_in_the_definition_only_when_asked():
+    engine = FakeEngine("freebsd")
+    assert "a.iso" not in vm.definition(engine, "tank", "win", MACHINE)
+    lines = vm.definition(engine, "tank", "win", MACHINE, "/tank/vm/.iso/a.iso").splitlines()
+    assert any(line.startswith("file=/tank/vm/.iso/a.iso,media=cdrom") for line in lines)
+    assert "ide-cd,drive=cd0,bootindex=1" in lines
 
 
 @pytest.mark.parametrize("change", [{"name": "ghost"}, {"iso": "none.iso"}, {"iso": "../a.iso"}, {"iso": None}])
