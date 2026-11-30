@@ -1,6 +1,6 @@
 {
   "vm": {
-    "_note": "The hypervisor of the virtual machines module: QEMU on every edition, here accelerated by KVM, run by the module's bin/freedomnas-qemu-vm (through sh, so that a package that drops its executable bit does not matter). list prints one <name><TAB>running|stopped per machine and fails when the hypervisor does not answer. A machine's definition is QEMU's arguments, one per line, from definition_template, disk_template and nic_template; every edition gives a machine the same hardware: UEFI, virtio disks and networks in the same PCI slots, plain VGA and one serial port. The UEFI firmware is the distribution's OVMF: #vars names the variables template each machine gets a copy of. access_group is kvm, the owner of /dev/kvm. Network cards are taps the script adds to the bridge.",
+    "_note": "The hypervisor of the virtual machines module: QEMU on every edition, here accelerated by KVM, run by the module's bin/freedomnas-qemu-vm (through sh, so that a package that drops its executable bit does not matter). list prints one <name><TAB>running|stopped per machine and fails when the hypervisor does not answer. A machine's definition is QEMU's arguments, one per line, from definition_template, disk_template and nic_template; every edition gives a machine the same hardware: UEFI, virtio disks and networks in the same PCI slots, plain VGA and one serial port. The UEFI firmware is the distribution's OVMF: #vars names the variables template each machine gets a copy of. access_group is kvm, the owner of /dev/kvm. Network cards are taps the script adds to the bridge. A machine's hardware choices are neutral words in its record (firmware uefi|bios, chipset pc|q35, video vga|virtio, each disk's bus virtio|sata, each network's model virtio|e1000e); the *_templates and maps here turn them into QEMU's arguments. SATA disks hang off one AHCI controller (sata_controller), CD drives off another (cdrom_controller), one port each. changed prints yes when a running machine's definition differs from the one it started with.",
     "backend": "QEMU with KVM",
     "console_note": "",
     "console_note_code": "",
@@ -19,9 +19,7 @@
     "dataset_mountpoint": "zfs get -H -o value mountpoint {dataset}",
     "definition_write": "sh -c 'umask 077 && cat > \"$1.new\" && mv \"$1.new\" \"$1\"' definition_write {file}",
     "definition_suffix": "args",
-    "definition_template": "# FreedomNAS virtual machine {name}: QEMU's arguments, one per line\n#vars /usr/share/OVMF/OVMF_VARS_4M.fd\n-name\n{name}\n-uuid\n{uuid}\n-machine\npc,accel=kvm\n-cpu\nhost\n-smp\n{cpus}\n-m\n{memory_mb}\n-nodefaults\n-drive\nif=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd\n-drive\nif=pflash,format=raw,unit=1,file=@vars@\n-vga\nstd\n-device\nqemu-xhci,id=xhci\n-device\nusb-tablet,bus=xhci.0\n-serial\nunix:@run@/{name}.serial,server=on,wait=off\n{cdrom}{disks}{nics}",
-    "disk_template": "-drive\nfile=/dev/zvol/{zvol},format=raw,if=none,id=disk{index},cache=none\n-device\nvirtio-blk-pci,drive=disk{index},addr={slot:#04x},bootindex={boot}\n",
-    "nic_template": "#tap {mac} {bridge}\n-netdev\ntap,id=net{index},ifname=@tap:{mac}@,script=no,downscript=no\n-device\nvirtio-net-pci,netdev=net{index},mac={mac},addr={slot:#04x}\n",
+    "definition_template": "# FreedomNAS virtual machine {name}: QEMU's arguments, one per line\n-name\n{name}\n-uuid\n{uuid}\n-machine\n{chipset},accel=kvm\n-cpu\nhost\n-smp\n{cpus}\n-m\n{memory_mb}\n-nodefaults\n{firmware}-vga\n{video}\n-device\nqemu-xhci,id=xhci\n-device\nusb-tablet,bus=xhci.0\n-serial\nunix:@run@/{name}.serial,server=on,wait=off\n{sata}{disks}{cdrom_controller}{cdroms}{nics}",
     "bridge_ensure": "test -d /sys/class/net/{bridge}/bridge",
     "define": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm define {file}",
     "dataset_destroy": "zfs destroy -r {dataset}",
@@ -32,8 +30,33 @@
     "access_group": "kvm",
     "bridges_list": "ls -d /sys/class/net/*/bridge 2>/dev/null | awk -F/ '$5 ~ /^fnas_bridge/ {{print $5}}'",
     "dir_ensure": "mkdir -p {path}",
-    "cdrom_template": "-drive\nfile={path},media=cdrom,readonly=on,if=none,id=cd0\n-device\nide-cd,drive=cd0,bootindex=1\n",
+    "cdrom_template": "-drive\nfile={path},media=cdrom,readonly=on,if=none,id=cd{index}\n-device\nide-cd,drive=cd{index},bus=cd.{index},bootindex={boot}\n",
     "install": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm start {name}",
-    "vnc_address": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm vnc {name}"
+    "vnc_address": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm vnc {name}",
+    "firmware_templates": {
+      "uefi": "#vars /usr/share/OVMF/OVMF_VARS_4M.fd\n-drive\nif=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd\n-drive\nif=pflash,format=raw,unit=1,file=@vars@\n",
+      "bios": ""
+    },
+    "chipsets": {
+      "pc": "pc",
+      "q35": "q35"
+    },
+    "video_models": {
+      "vga": "std",
+      "virtio": "virtio"
+    },
+    "disk_templates": {
+      "virtio": "-drive\nfile=/dev/zvol/{zvol},format=raw,if=none,id=disk{index},cache=none\n-device\nvirtio-blk-pci,drive=disk{index},addr={slot:#04x},bootindex={boot}\n",
+      "sata": "-drive\nfile=/dev/zvol/{zvol},format=raw,if=none,id=disk{index},cache=none\n-device\nide-hd,drive=disk{index},bus=sata.{port},bootindex={boot}\n"
+    },
+    "sata_controller": "-device\nich9-ahci,id=sata,addr=0x1e\n",
+    "nic_templates": {
+      "virtio": "#tap {mac} {bridge}\n-netdev\ntap,id=net{index},ifname=@tap:{mac}@,script=no,downscript=no\n-device\nvirtio-net-pci,netdev=net{index},mac={mac},addr={slot:#04x}\n",
+      "e1000e": "#tap {mac} {bridge}\n-netdev\ntap,id=net{index},ifname=@tap:{mac}@,script=no,downscript=no\n-device\ne1000e,netdev=net{index},mac={mac},addr={slot:#04x}\n"
+    },
+    "disk_grow": "zfs set volsize={size_gb}G {zvol}",
+    "disk_destroy": "zfs destroy {zvol}",
+    "changed": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm changed {name}",
+    "cdrom_controller": "-device\nich9-ahci,id=cd,addr=0x1d\n"
   }
 }

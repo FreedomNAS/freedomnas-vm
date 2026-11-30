@@ -110,8 +110,14 @@ def ready(records=None):
     return FakeConfig({"enabled": True, "pool": "tank", "machines": records or {}})
 
 
-def test_the_record_keeps_only_its_neutral_fields():
-    assert vm.check_machine("win", {**MACHINE, "zvol": "tank/other", "loader": "grub"}) == MACHINE
+FULL = {**MACHINE, "firmware": "uefi", "chipset": "pc", "video": "vga", "boot": "disk", "cdroms": [],
+        "disks": [{"id": 0, "size_gb": 20, "bus": "virtio"}, {"id": 1, "size_gb": 100, "bus": "virtio"}],
+        "nics": [{"bridge": "fnas_bridge1", "mac": "52:54:00:aa:bb:cc", "model": "virtio"}]}
+
+
+def test_the_record_keeps_only_its_neutral_fields_with_their_defaults():
+    assert vm.check_machine("win", {**MACHINE, "zvol": "tank/other", "loader": "grub"}) == FULL
+    assert vm.check_machine("win", FULL) == FULL
 
 
 @pytest.mark.parametrize("name, change", [
@@ -119,6 +125,12 @@ def test_the_record_keeps_only_its_neutral_fields():
     ("ok", {"state": "paused"}), ("ok", {"uuid": "nope"}), ("ok", {"disks": []}), ("ok", {"disks": [{"size_gb": 0}]}),
     ("ok", {"disks": ["x"]}), ("ok", {"nics": [{"bridge": "br0'/><evil", "mac": "52:54:00:aa:bb:cc"}]}), ("ok", {"nics": [{}]}),
     ("ok", {"nics": [{"bridge": "br0", "mac": "52:54:00:aa:bb:cc'/>"}]}),
+    ("ok", {"firmware": "coreboot"}), ("ok", {"chipset": "isapc"}), ("ok", {"video": "cirrus"}),
+    ("ok", {"boot": "net"}), ("ok", {"cdroms": ["a.iso", "b.iso", "c.iso"]}), ("ok", {"cdroms": ["../a.iso"]}),
+    ("ok", {"disks": [{"size_gb": 1, "bus": "scsi"}]}), ("ok", {"disks": [{"size_gb": 1, "id": 0}, {"size_gb": 1, "id": 0}]}),
+    ("ok", {"disks": [{"size_gb": 1, "bus": "sata"}] * 7}),
+    ("ok", {"nics": [{"bridge": "br0", "mac": "52:54:00:aa:bb:cc", "model": "rtl8139"}]}),
+    ("ok", {"nics": [{"bridge": "br0", "mac": "52:54:00:aa:bb:cc"}] * 2}),
 ])
 def test_a_bad_record_is_refused(name, change):
     with pytest.raises(vm.VmError):
@@ -133,7 +145,7 @@ def test_qemu_on_linux_gets_kvm_its_firmware_and_the_same_hardware(edition, code
     freebsd = vm.definition(FakeEngine("freebsd"), "tank", "win", MACHINE).splitlines()
     lines = vm.definition(FakeEngine(edition), "tank", "win", MACHINE).splitlines()
     assert "pc,accel=kvm" in lines and any(line.endswith("file=" + code) for line in lines)
-    assert lines[1] == "#vars " + code.replace("CODE", "VARS")
+    assert "#vars " + code.replace("CODE", "VARS") in lines
     keep = [line for line in freebsd if "nvmm" not in line and not line.startswith(("#vars", "if=pflash,format=raw,unit=0"))]
     assert keep == [line for line in lines if "kvm" not in line and not line.startswith(("#vars", "if=pflash,format=raw,unit=0"))]
 
@@ -175,6 +187,16 @@ def test_an_action_is_kept_as_the_state_to_restore(engine, action, state):
     vm.machine_action(engine, config, "win", action)
     assert ("vm", action, {"name": "win"}) in engine.calls
     assert config.get_module_config("vm")["machines"]["win"]["state"] == state
+
+
+def test_a_stopped_machine_starts_from_a_fresh_definition(engine):
+    vm.machine_action(engine, ready({"win": MACHINE}), "win", "start")
+    writes = [i for i, c in enumerate(engine.calls) if c[:2] == ("vm", "definition_write")]
+    assert writes and writes[-1] < engine.calls.index(("vm", "start", {"name": "win"}))
+    engine.calls.clear()
+    engine.outputs[("vm", "list")] = "win\trunning\n"
+    vm.machine_action(engine, ready({"win": MACHINE}), "win", "start")
+    assert not any(c[:2] == ("vm", "definition_write") for c in engine.calls)
 
 
 def test_a_failed_action_does_not_change_the_state():
@@ -287,7 +309,7 @@ def test_status_gives_the_page_what_it_shows(engine):
     status = vm.status(engine, ready({"win": MACHINE}))
     assert status["bridges"] == ["br0", "fnas_bridge1"]
     [win] = status["machines"]
-    assert win["dataset"] == "tank/vm/win" and win["nics"] == MACHINE["nics"]
+    assert win["dataset"] == "tank/vm/win" and win["nics"] == FULL["nics"] and win["pending"] is False
 
 
 def test_status_passes_the_console_note_of_the_profile(engine):
@@ -329,7 +351,8 @@ def test_images_are_listed_without_unfinished_ones(store):
     (folder / "b.iso").write_bytes(b"12")
     (folder / "a.iso").write_bytes(b"1")
     (folder / "c.iso.part").write_bytes(b"123")
-    assert vm.isos(engine, ready()) == [{"name": "a.iso", "size": 1}, {"name": "b.iso", "size": 2}]
+    assert vm.isos(engine, ready()) == [{"name": "a.iso", "size": 1, "windows": False, "drivers": False},
+                                        {"name": "b.iso", "size": 2, "windows": False, "drivers": False}]
 
 
 def test_an_image_is_not_overwritten_and_removal_stays_in_the_folder(store):
@@ -362,10 +385,46 @@ def test_starting_from_an_image_is_only_this_once(store):
     assert "iso" not in config.get_module_config("vm")["machines"]["win"]
 
 
+def boots(text):
+    return {line.split(",")[0] + ":" + line.split("drive=")[1].split(",")[0]: line.rsplit("bootindex=", 1)[1]
+            for line in text.splitlines() if "bootindex=" in line}
+
+
 def test_the_image_boots_first_and_the_disks_after():
-    lines = vm.definition(FakeEngine("debian"), "tank", "win", MACHINE, "/tank/vm/.iso/a.iso").splitlines()
-    boots = [line.rsplit("bootindex=", 1)[1] for line in lines if "bootindex=" in line]
-    assert boots == ["1", "2", "3"] and "ide-cd,drive=cd0,bootindex=1" in lines
+    text = vm.definition(FakeEngine("debian"), "tank", "win", MACHINE, "/tank/vm/.iso/a.iso")
+    assert boots(text) == {"ide-cd:cd0": "1", "virtio-blk-pci:disk0": "2", "virtio-blk-pci:disk1": "3"}
+
+
+def test_cd_images_stay_in_their_drives_and_boot_after_the_disks_unless_asked():
+    machine = vm.check_machine("win", {**MACHINE, "cdroms": ["w.iso", "virtio-win.iso"]})
+    images = ["/tank/vm/.iso/w.iso", "/tank/vm/.iso/virtio-win.iso"]
+    text = vm.definition(FakeEngine("debian"), "tank", "win", machine, images=images)
+    assert boots(text) == {"virtio-blk-pci:disk0": "1", "virtio-blk-pci:disk1": "2", "ide-cd:cd0": "3", "ide-cd:cd1": "4"}
+    text = vm.definition(FakeEngine("debian"), "tank", "win", {**machine, "boot": "cdrom"}, images=images)
+    assert boots(text) == {"ide-cd:cd0": "1", "ide-cd:cd1": "2", "virtio-blk-pci:disk0": "3", "virtio-blk-pci:disk1": "4"}
+    assert "file=/tank/vm/.iso/virtio-win.iso,media=cdrom,readonly=on,if=none,id=cd1" in text.splitlines()
+    lines = text.splitlines()
+    assert "ich9-ahci,id=cd,addr=0x1d" in lines and "ide-cd,drive=cd1,bus=cd.1,bootindex=2" in lines
+    bare = vm.definition(FakeEngine("debian"), "tank", "win", {**machine, "cdroms": []})
+    assert "id=cd," not in bare
+
+
+@pytest.mark.parametrize("edition", ["freebsd", "debian"])
+def test_the_hardware_choices_become_qemu_arguments(edition):
+    machine = vm.check_machine("win", {**MACHINE, "firmware": "bios", "chipset": "q35", "video": "virtio",
+                                       "disks": [{"id": 0, "size_gb": 20, "bus": "sata"}, {"id": 3, "size_gb": 9}],
+                                       "nics": [{"bridge": "fnas_bridge1", "mac": "52:54:00:aa:bb:cc", "model": "e1000e"}]})
+    lines = vm.definition(FakeEngine(edition), "tank", "win", machine).splitlines()
+    assert not any("pflash" in line or line.startswith("#vars") for line in lines)
+    assert any(line.startswith("q35,accel=") for line in lines) and ["-vga", "virtio"] == lines[lines.index("-vga"):lines.index("-vga") + 2]
+    assert "ich9-ahci,id=sata,addr=0x1e" in lines and "ide-hd,drive=disk0,bus=sata.0,bootindex=1" in lines
+    assert any(line.startswith("file=/dev/zvol/tank/vm/win/disk3,") for line in lines)
+    assert any(line.startswith("e1000e,netdev=net0,mac=52:54:00:aa:bb:cc") for line in lines)
+
+
+def test_a_record_without_the_new_words_keeps_the_hardware_it_had():
+    text = vm.definition(FakeEngine("freebsd"), "tank", "win", MACHINE)
+    assert "pc,accel=nvmm" in text.splitlines() and "ich9-ahci" not in text and "e1000e" not in text
 
 
 def test_the_image_is_in_the_definition_only_when_asked():
@@ -373,7 +432,7 @@ def test_the_image_is_in_the_definition_only_when_asked():
     assert "a.iso" not in vm.definition(engine, "tank", "win", MACHINE)
     lines = vm.definition(engine, "tank", "win", MACHINE, "/tank/vm/.iso/a.iso").splitlines()
     assert any(line.startswith("file=/tank/vm/.iso/a.iso,media=cdrom") for line in lines)
-    assert "ide-cd,drive=cd0,bootindex=1" in lines
+    assert "ide-cd,drive=cd0,bus=cd.0,bootindex=1" in lines
 
 
 @pytest.mark.parametrize("change", [{"name": "ghost"}, {"iso": "none.iso"}, {"iso": "../a.iso"}, {"iso": None}])
@@ -409,3 +468,77 @@ def test_a_stopped_or_unknown_machine_has_no_console(engine):
         vm.console_port(engine, ready({"win": MACHINE}), "win")
     with pytest.raises(vm.VmError):
         vm.console_port(engine, ready(), "other")
+
+
+def disk_calls(engine, action):
+    return [kw for c, a, kw in engine.calls if a == action]
+
+
+def test_new_hardware_is_saved_and_written_and_disks_keep_their_id(store):
+    engine, folder = store
+    (folder / "w.iso").write_bytes(b"1")
+    config = ready({"win": MACHINE})
+    machine = vm.update_machine(engine, config, "win", {
+        "cpus": 4, "memory_mb": 4096, "chipset": "q35", "cdroms": ["w.iso"], "boot": "cdrom",
+        "disks": [{"id": 1, "size_gb": 150, "bus": "sata"}, {"size_gb": 10}],
+        "nics": [{"mac": "52:54:00:aa:bb:cc", "bridge": "fnas_bridge1", "model": "e1000e"}, {"bridge": "fnas_bridge1"}],
+    })
+    assert [d["id"] for d in machine["disks"]] == [1, 2] and machine["disks"][0]["bus"] == "sata"
+    assert machine["nics"][0]["mac"] == "52:54:00:aa:bb:cc" and machine["nics"][1]["mac"] != machine["nics"][0]["mac"]
+    assert machine["uuid"] == UUID and config.get_module_config("vm")["machines"]["win"] == machine
+    assert disk_calls(engine, "disk_grow") == [{"zvol": "tank/vm/win/disk1", "size_gb": 150}]
+    assert {"zvol": "tank/vm/win/disk2", "size_gb": 10} in disk_calls(engine, "disk_ensure")
+    assert disk_calls(engine, "disk_destroy") == [] and "file=" + str(folder / "w.iso") in engine.stdin
+
+
+def test_a_removed_disk_is_destroyed_only_when_asked_and_only_when_stopped(store):
+    engine, folder = store
+    settings = {"disks": [{"id": 0, "size_gb": 20}], "nics": MACHINE["nics"]}
+    vm.update_machine(engine, ready({"win": MACHINE}), "win", settings)
+    assert disk_calls(engine, "disk_destroy") == []
+    vm.update_machine(engine, ready({"win": MACHINE}), "win", {**settings, "destroy_removed_disks": True})
+    assert disk_calls(engine, "disk_destroy") == [{"zvol": "tank/vm/win/disk1"}]
+    engine.outputs[("vm", "list")] = "win\trunning\n"
+    with pytest.raises(vm.VmError):
+        vm.update_machine(engine, ready({"win": MACHINE}), "win", {**settings, "destroy_removed_disks": True})
+
+
+@pytest.mark.parametrize("settings", [
+    {"disks": [{"id": 0, "size_gb": 10}]}, {"disks": [{"id": 7, "size_gb": 10}]}, {"disks": []},
+    {"disks": [{"id": 0, "size_gb": 20}], "nics": [{"mac": "52:54:00:00:00:01", "bridge": "br0"}]},
+    {"disks": [{"id": 0, "size_gb": 20}], "cdroms": ["missing.iso"]},
+])
+def test_a_bad_change_is_refused_and_nothing_is_saved(store, settings):
+    engine, folder = store
+    config = ready({"win": MACHINE})
+    with pytest.raises(vm.VmError):
+        vm.update_machine(engine, config, "win", settings)
+    assert config.get_module_config("vm")["machines"]["win"] == MACHINE and "vm.define" not in engine.actions()
+
+
+def test_a_running_machine_with_a_new_definition_is_pending(engine):
+    engine.outputs[("vm", "list")] = "win\trunning\n"
+    engine.outputs[("vm", "changed")] = "yes\n"
+    [win] = vm.status(engine, ready({"win": MACHINE}))["machines"]
+    assert win["pending"] is True
+
+
+def test_a_windows_image_is_known_by_its_label(tmp_path):
+    def image(label):
+        path = tmp_path / f"{label or 'none'}.iso"
+        data = bytearray(16 * 2048 + 2048)
+        data[16 * 2048 + 1:16 * 2048 + 6] = b"CD001"
+        data[16 * 2048 + 40:16 * 2048 + 72] = label.ljust(32).encode()
+        path.write_bytes(bytes(data))
+        return path
+    assert vm.is_windows(image("CCCOMA_X64FRE_EN-US_DV9")) and vm.is_windows(image("CPBA_X64FRE_IT-IT_DV9"))
+    assert not vm.is_windows(image("Debian 13.2.0 amd64 n")) and not vm.is_windows(image("alpine-virt 3.24.4 x86_64"))
+    assert vm.iso_label(tmp_path / "missing.iso") == ""
+
+
+def test_an_image_in_a_cd_drive_is_not_removed(store):
+    engine, folder = store
+    (folder / "w.iso").write_bytes(b"1")
+    with pytest.raises(vm.VmError):
+        vm.remove_iso(engine, ready({"win": {**MACHINE, "cdroms": ["w.iso"]}}), "w.iso")
+    assert (folder / "w.iso").exists()

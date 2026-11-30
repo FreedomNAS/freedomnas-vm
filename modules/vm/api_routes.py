@@ -6,12 +6,16 @@ GET  /status — the hypervisor: installed, set up, answering, whether the proce
 POST /setup  — {"pool": "tank"}: install the hypervisor if needed and set it up (a job)
 POST   /machines                — {name, cpus, memory_mb, disks: [{size_gb}], nics: [{bridge}]}
 POST   /machines/{name}/{action} — start, stop (the guest shuts itself down) or poweroff
+PUT    /machines/{name}         — new hardware: {cpus, memory_mb, firmware, chipset, video, boot, cdroms,
+                                  disks: [{id?, size_gb, bus}], nics: [{mac?, bridge, model}],
+                                  destroy_removed_disks}; a running machine gets it at its next start
 POST   /machines/{name}/install — {iso}: start a stopped machine from an image, this once
 DELETE /machines/{name}         — remove a stopped machine; ?destroy_disks=true also destroys its disks
 WS     /machines/{name}/console — its screen: the first message is {"auth": "<base64 user:password>"},
                                   the answer {"ok": true}, then the machine's VNC stream
 POST   /isos?name=<file>        — upload an image, as the request's body
 POST   /isos/download           — {url, name}: fetch an image (a job)
+POST   /isos/virtio             — fetch Red Hat's VirtIO drivers for Windows guests as virtio-win.iso (a job)
 DELETE /isos/{name}             — remove an image
 """
 
@@ -108,6 +112,11 @@ async def create_machine(body: dict, username: str = Depends(authenticate)):
     return await _call(vm.create_machine, get_engine(), get_config(), body.get("name"), body)
 
 
+@router.put("/machines/{name}")
+async def update_machine(name: str, body: dict, username: str = Depends(authenticate)):
+    return await _call(vm.update_machine, get_engine(), get_config(), name, body)
+
+
 @router.post("/machines/{name}/install")
 async def install_machine(name: str, body: dict, username: str = Depends(authenticate)):
     result = await _call(vm.install_machine, get_engine(), get_config(), name, body.get("iso"))
@@ -146,6 +155,12 @@ async def download_iso(body: dict, username: str = Depends(authenticate)):
     except vm.VmError as exc:
         return JSONResponse(status_code=422, content={"detail": str(exc)})
     return _start_job("download", lambda: vm.download_iso(engine, config, body.get("url"), body.get("name")))
+
+
+@router.post("/isos/virtio")
+async def fetch_virtio(username: str = Depends(authenticate)):
+    engine, config = get_engine(), get_config()
+    return _start_job("download", lambda: vm.fetch_virtio(engine, config))
 
 
 @router.delete("/isos/{name}")

@@ -23,7 +23,10 @@ The module so far:
 
 The page has the list of machines, and for the one selected a second menu.
 Summary, Hardware and Console work: create, start, shut down, power off and remove
-a machine, start it from an install image, and use its screen in the browser.
+a machine, start it from an install image, edit its hardware (processors, memory,
+firmware, chipset, video, boot order, CD drives, disks, networks), customize it
+before installing, fetch the VirtIO drivers for a Windows image, and use its
+screen in the browser.
 Passthrough, Options and Snapshots are not there yet.
 
 ## What config.yaml holds
@@ -60,9 +63,11 @@ every edition:
 
 | Part | Standard |
 |------|----------|
-| Firmware | UEFI only |
-| Disks and networks | virtio, disks from PCI slot 4, then networks |
-| Video and input | plain VGA, USB tablet |
+| Firmware | UEFI (default) or BIOS |
+| Chipset | `pc` (default) or `q35` |
+| Disks and networks | virtio (default) disks from PCI slot 4, then networks; SATA disks on an AHCI controller in slot 0x1e; e1000e networks |
+| CD drives | up to two, on their own AHCI controller in slot 0x1d |
+| Video and input | VGA (default) or virtio, USB tablet |
 | Serial | one port |
 | Identity | the uuid and MAC addresses in the record |
 
@@ -87,9 +92,7 @@ Every route is described in freedomnas-docs, `docs/api/vm.md`.
 
 ## Still to build
 
-1. Editing a machine's hardware.
-2. Device passthrough through the IOMMU.
-3. A second image at once, for the virtio drivers Windows needs while installing.
+1. Device passthrough through the IOMMU.
 
 ## Console and install images
 

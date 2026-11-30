@@ -137,6 +137,24 @@
           <label for="f-bridge">Network</label>
           <select id="f-bridge" class="input"></select>
         </div>
+        <div class="form-group">
+          <label for="f-new-iso">Install from</label>
+          <select id="f-new-iso" class="input"></select>
+        </div>
+        <div id="new-iso-options" hidden>
+          <label style="display:block">
+            <input type="checkbox" id="f-customize"> Customize the hardware before installing
+          </label>
+          <span class="form-hint">The machine is made but stays off; its Hardware tab has the button that starts the installation.</span>
+          <div id="new-virtio" hidden style="margin-top:10px">
+            <label style="display:block">
+              <input type="checkbox" id="f-new-virtio" checked> Add Red Hat's VirtIO drivers in a second CD drive
+            </label>
+            <span class="form-hint">Windows has no drivers for VirtIO disks and networks: when setup finds no disk, choose
+              Load driver and pick the CD with virtio-win. The drivers come from fedorapeople.org the first time.
+              Windows 11 also asks for TPM 2.0 and Secure Boot, which these machines do not have yet.</span>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn" data-close>Cancel</button>

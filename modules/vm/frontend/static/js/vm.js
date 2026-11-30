@@ -6,6 +6,9 @@ let _selected = null;
 let _isoChoice = '';
 let _rfb = null;
 let _socket = null;
+let _draft = null;
+let _installIso = null;
+const VIRTIO = 'virtio-win.iso';
 
 document.addEventListener('DOMContentLoaded', () => {
   if (!initShared()) return;
@@ -13,6 +16,10 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('machines-list').addEventListener('click', onListClick);
   document.getElementById('detail-body').addEventListener('click', onTabClick);
   document.getElementById('tab-summary').addEventListener('click', onSummaryClick);
+  document.getElementById('tab-hardware').addEventListener('click', onHardwareClick);
+  document.getElementById('tab-hardware').addEventListener('input', onHardwareInput);
+  document.getElementById('tab-hardware').addEventListener('change', onHardwareInput);
+  document.getElementById('f-new-iso').addEventListener('change', renderNewIsoHint);
   document.getElementById('btn-new').addEventListener('click', openNew);
   document.getElementById('form-new').addEventListener('submit', createMachine);
   document.getElementById('btn-remove').addEventListener('click', removeMachine);
@@ -66,7 +73,7 @@ function render() {
   renderJob(s.job || {});
   const access = document.getElementById('access-line');
   access.hidden = !s.enabled || !s.access_members.length;
-  access.textContent = `${s.access_members.join(', ')} can use virsh and virt-manager with their own account, as members of ` +
+  access.textContent = `${s.access_members.join(', ')} can use the hypervisor with their own account, as members of ` +
     `the group ${s.access_group}. Log out and back in first, also over SSH: a session keeps the groups it started with.`;
   const busy = (s.job || {}).state === 'running';
   const form = document.getElementById('form-setup');
@@ -118,8 +125,11 @@ function renderDetail(m) {
   if (!m) return;
   document.getElementById('detail-name').textContent = m.name;
   document.getElementById('tab-summary').innerHTML = m.foreign ? foreignSummary(m) : summary(m);
-  document.getElementById('tab-hardware').innerHTML = m.foreign
-    ? '<p class="text-muted">FreedomNAS did not create this machine, so it does not know its hardware.</p>' : hardware(m);
+  if (m.foreign) {
+    document.getElementById('tab-hardware').innerHTML = '<p class="text-muted">FreedomNAS did not create this machine, so it does not know its hardware.</p>';
+  } else if (!(_draft && _draft.name === m.name && _draft.dirty)) {
+    document.getElementById('tab-hardware').innerHTML = hardware(m);
+  }
 }
 
 function foreignSummary(m) {
@@ -153,29 +163,188 @@ function summary(m) {
     ${hint}<div class="vm-actions">${actions}</div>`;
 }
 
+const CHOICES = {
+  firmware: [['uefi', 'UEFI'], ['bios', 'BIOS']],
+  chipset: [['pc', 'i440FX (pc)'], ['q35', 'Q35']],
+  video: [['vga', 'VGA'], ['virtio', 'VirtIO']],
+  boot: [['disk', 'Disks first'], ['cdrom', 'CD drives first']],
+  bus: [['virtio', 'VirtIO'], ['sata', 'SATA']],
+  model: [['virtio', 'VirtIO'], ['e1000e', 'Intel e1000e']],
+};
+
+function options(list, chosen) {
+  return list.map(([v, label]) => `<option value="${esc(v)}"${v === chosen ? ' selected' : ''}>${esc(label)}</option>`).join('');
+}
+
+function newDraft(m) {
+  return {
+    name: m.name,
+    dirty: false,
+    destroy: false,
+    cpus: m.cpus, memory_mb: m.memory_mb, firmware: m.firmware, chipset: m.chipset, video: m.video, boot: m.boot,
+    cdroms: [m.cdroms[0] || '', m.cdroms[1] || ''],
+    disks: m.disks.map((d) => ({ id: d.id, size_gb: d.size_gb, min: d.size_gb, bus: d.bus })),
+    nics: m.nics.map((n) => ({ mac: n.mac, bridge: n.bridge, model: n.model })),
+  };
+}
+
 function hardware(m) {
-  const fixed = [['Firmware', 'UEFI'], ['Video', 'VGA'], ['Input', 'USB tablet'], ['Serial', 'One port'],
-    ['Identity', `<span class="font-mono">${esc(m.uuid)}</span>`]];
-  const disks = m.disks.map((d, i) => `<tr><td>Disk ${i}</td><td>${esc(d.size_gb)} GiB, virtio</td>
-    <td class="font-mono text-sm">${esc(m.dataset)}/disk${i}</td></tr>`).join('');
-  const nics = m.nics.map((n, i) => `<tr><td>Network ${i}</td><td>virtio, on ${esc(n.bridge)}</td>
-    <td class="font-mono text-sm">${esc(n.mac)}</td></tr>`).join('');
-  return `<div class="table-wrap"><table class="table">
-      <thead><tr><th>Device</th><th>Settings</th><th>Where</th></tr></thead>
-      <tbody>
-        <tr><td>Processors</td><td>${esc(m.cpus)}</td><td></td></tr>
-        <tr><td>Memory</td><td>${esc(m.memory_mb)} MiB</td><td></td></tr>
-        ${disks}${nics}
-      </tbody></table></div>
+  if (!_draft || _draft.name !== m.name || !_draft.dirty) _draft = newDraft(m);
+  const d = _draft;
+  const sel = (field, list, value, attrs = '') => `<select class="input hw-in" data-field="${field}" ${attrs}
+    style="max-width:220px">${options(list, value)}</select>`;
+  const images = (value) => '<option value="">Empty</option>' + _status.isos.map((i) =>
+    `<option value="${esc(i.name)}"${i.name === value ? ' selected' : ''}>${esc(i.name)}${i.windows ? ' (Windows)' : ''}</option>`).join('');
+  const bridges = (value) => (_status.bridges.includes(value) ? _status.bridges : [value, ..._status.bridges])
+    .map((b) => `<option value="${esc(b)}"${b === value ? ' selected' : ''}>${esc(b)}</option>`).join('');
+  const disks = d.disks.map((disk, i) => `<tr>
+      <td>${disk.id === undefined ? 'New disk' : `Disk ${esc(disk.id)}`}</td>
+      <td><input class="input hw-in" type="number" data-disk="${i}" data-key="size_gb" min="${disk.min || 1}"
+        value="${esc(disk.size_gb)}" style="width:100px"> GiB</td>
+      <td><select class="input hw-in" data-disk="${i}" data-key="bus" style="width:110px">${options(CHOICES.bus, disk.bus)}</select></td>
+      <td class="font-mono text-sm">${disk.id === undefined ? '' : `${esc(m.dataset)}/disk${esc(disk.id)}`}</td>
+      <td style="text-align:right">${d.disks.length > 1 ? `<button class="btn btn-sm" data-remove-disk="${i}">Remove</button>` : ''}</td></tr>`).join('');
+  const nics = d.nics.map((nic, i) => `<tr>
+      <td>${nic.mac ? `Network ${i}` : 'New network'}</td>
+      <td><select class="input hw-in" data-nic="${i}" data-key="bridge" style="width:150px">${bridges(nic.bridge)}</select></td>
+      <td><select class="input hw-in" data-nic="${i}" data-key="model" style="width:140px">${options(CHOICES.model, nic.model)}</select></td>
+      <td class="font-mono text-sm">${esc(nic.mac || 'made when saved')}</td>
+      <td style="text-align:right"><button class="btn btn-sm" data-remove-nic="${i}">Remove</button></td></tr>`).join('');
+  const cds = d.cdroms.map((cd, i) => `<tr><td>CD drive ${i}</td>
+      <td colspan="4"><select class="input hw-in" data-cdrom="${i}" style="max-width:360px">${images(cd)}</select></td></tr>`).join('');
+  const removed = m.disks.filter((old) => !d.disks.some((disk) => disk.id === old.id));
+  const windows = d.cdroms.some((cd) => (_status.isos.find((i) => i.name === cd) || {}).windows);
+  const drivers = d.cdroms.includes(VIRTIO);
+  const haveDrivers = _status.isos.some((i) => i.name === VIRTIO);
+  const running = m.state === 'running';
+  return `${m.pending ? '<p class="form-hint" style="color:var(--warn,#d97706)">The new hardware is saved: the machine gets it at its next start.</p>' : ''}
+    <table style="width:100%;font-size:0.875rem"><tbody>
+      ${row('Processors', `<input class="input hw-in" type="number" data-field="cpus" min="1" max="256" value="${esc(d.cpus)}" style="width:100px">`)}
+      ${row('Memory', `<input class="input hw-in" type="number" data-field="memory_mb" min="64" step="64" value="${esc(d.memory_mb)}" style="width:120px"> MiB`)}
+      ${row('Firmware', sel('firmware', CHOICES.firmware, d.firmware))}
+      ${row('Chipset', sel('chipset', CHOICES.chipset, d.chipset))}
+      ${row('Video', sel('video', CHOICES.video, d.video))}
+      ${row('Boot', sel('boot', CHOICES.boot, d.boot))}
+    </tbody></table>
+    <div class="table-wrap" style="margin-top:12px"><table class="table">
+      <thead><tr><th>Device</th><th>Settings</th><th></th><th>Where</th><th></th></tr></thead>
+      <tbody>${disks}${nics}${cds}</tbody></table></div>
+    <div class="vm-actions">
+      <button class="btn btn-sm" data-hw="add-disk"${d.disks.length >= 8 ? ' disabled' : ''}>Add disk</button>
+      <button class="btn btn-sm" data-hw="add-nic"${d.nics.length >= 4 || !_status.bridges.length ? ' disabled' : ''}>Add network</button>
+    </div>
+    ${windows && !drivers ? `<p class="form-hint" style="margin-top:12px">Windows has no drivers for VirtIO disks and networks.
+      ${haveDrivers ? 'Put Red Hat\'s VirtIO drivers in the other CD drive' : 'Get Red Hat\'s VirtIO drivers (virtio-win.iso, from fedorapeople.org)'}
+      and load them when Windows setup finds no disk.
+      <button class="btn btn-sm" data-hw="${haveDrivers ? 'insert-virtio' : 'get-virtio'}">${haveDrivers ? 'Insert the drivers' : 'Get the drivers'}</button></p>` : ''}
+    ${removed.length ? `<label style="display:block;margin-top:12px"><input type="checkbox" class="hw-in" data-field="destroy"${d.destroy ? ' checked' : ''}${running ? ' disabled' : ''}>
+      Also destroy the removed disk${removed.length > 1 ? 's' : ''} (${removed.map((r) => `disk${esc(r.id)}`).join(', ')}). This cannot be undone.
+      ${running ? 'Stop the machine first.' : ''}</label>
+      <p class="form-hint">Otherwise ${removed.length > 1 ? 'they stay' : 'it stays'} on the pool, out of the machine.</p>` : ''}
+    <div class="vm-actions">
+      <button class="btn btn-primary btn-sm" data-hw="save"${d.dirty ? '' : ' disabled'}>Save</button>
+      <button class="btn btn-sm" data-hw="reset"${d.dirty ? '' : ' disabled'}>Undo changes</button>
+      ${_installIso && _installIso.machine === m.name && !running
+        ? `<button class="btn btn-sm" data-hw="install">Start the installation from ${esc(_installIso.iso)}</button>` : ''}
+    </div>
     <table style="width:100%;font-size:0.875rem;margin-top:12px"><tbody>
-      ${fixed.map(([label, value]) => row(label, value)).join('')}</tbody></table>
-    <p class="form-hint">Every edition gives a machine this same hardware, so it can move with its pool.</p>`;
+      ${row('Input', 'USB tablet')}${row('Serial', 'One port')}
+      ${row('Identity', `<span class="font-mono">${esc(m.uuid)}</span>`)}</tbody></table>
+    <p class="form-hint">A disk only grows. A machine with the same choices runs the same on every edition, so it can move with its pool.</p>`;
+}
+
+function rerenderHardware() {
+  const m = _status.machines.find((x) => x.name === _selected);
+  if (m && !m.foreign) document.getElementById('tab-hardware').innerHTML = hardware(m);
+}
+
+function onHardwareInput(event) {
+  const el = event.target.closest('.hw-in');
+  if (!el || !_draft) return;
+  const number = el.type === 'number';
+  const val = el.type === 'checkbox' ? el.checked : (number ? Number(el.value) : el.value);
+  if (el.dataset.field === 'destroy') _draft.destroy = val;
+  else if (el.dataset.field) _draft[el.dataset.field] = val;
+  else if (el.dataset.disk !== undefined) _draft.disks[Number(el.dataset.disk)][el.dataset.key] = val;
+  else if (el.dataset.nic !== undefined) _draft.nics[Number(el.dataset.nic)][el.dataset.key] = val;
+  else if (el.dataset.cdrom !== undefined) _draft.cdroms[Number(el.dataset.cdrom)] = val;
+  _draft.dirty = true;
+  if (event.type === 'change' && el.tagName === 'SELECT') rerenderHardware();
+  else document.querySelectorAll('#tab-hardware [data-hw=save], #tab-hardware [data-hw=reset]').forEach((b) => { b.disabled = false; });
+}
+
+async function waitForJob() {
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 2000));
+    _status = await apiJSON('GET', '/api/vm/status');
+    const job = _status.job || {};
+    if (job.state !== 'running') {
+      if (job.state === 'failed') throw new Error(job.error || 'the download failed');
+      return;
+    }
+  }
+}
+
+async function getVirtio() {
+  await apiJSON('POST', '/api/vm/isos/virtio');
+  toast('Fetching the VirtIO drivers…', 'info');
+  await waitForJob();
+}
+
+async function onHardwareClick(event) {
+  const remDisk = event.target.closest('[data-remove-disk]');
+  const remNic = event.target.closest('[data-remove-nic]');
+  const button = event.target.closest('[data-hw]');
+  if (remDisk) { _draft.disks.splice(Number(remDisk.dataset.removeDisk), 1); _draft.dirty = true; rerenderHardware(); return; }
+  if (remNic) { _draft.nics.splice(Number(remNic.dataset.removeNic), 1); _draft.dirty = true; rerenderHardware(); return; }
+  if (!button || button.disabled) return;
+  const what = button.dataset.hw;
+  if (what === 'add-disk') { _draft.disks.push({ size_gb: 32, min: 1, bus: _draft.disks[0] ? _draft.disks[0].bus : 'virtio' }); }
+  if (what === 'add-nic') { _draft.nics.push({ bridge: _status.bridges[0], model: 'virtio' }); }
+  if (what === 'reset') { _draft = null; rerenderHardware(); return; }
+  if (what === 'get-virtio' || what === 'insert-virtio') {
+    button.disabled = true;
+    try {
+      if (what === 'get-virtio') await getVirtio();
+      const free = _draft.cdroms.indexOf('');
+      _draft.cdroms[free === -1 ? 1 : free] = VIRTIO;
+    } catch (e) {
+      toast(`Error: ${e.message}`, 'err');
+    }
+  }
+  if (what === 'install') { await startInstall(_installIso.machine, _installIso.iso); return; }
+  if (what === 'save') { await saveHardware(button); return; }
+  _draft.dirty = true;
+  rerenderHardware();
+}
+
+async function saveHardware(button) {
+  const d = _draft;
+  setLoading(button, true, 'Saving…');
+  try {
+    await apiJSON('PUT', `/api/vm/machines/${encodeURIComponent(d.name)}`, {
+      cpus: d.cpus, memory_mb: d.memory_mb, firmware: d.firmware, chipset: d.chipset, video: d.video, boot: d.boot,
+      cdroms: d.cdroms.filter((cd) => cd),
+      disks: d.disks.map((disk) => (disk.id === undefined ? { size_gb: disk.size_gb, bus: disk.bus }
+        : { id: disk.id, size_gb: disk.size_gb, bus: disk.bus })),
+      nics: d.nics.map((nic) => (nic.mac ? { mac: nic.mac, bridge: nic.bridge, model: nic.model }
+        : { bridge: nic.bridge, model: nic.model })),
+      destroy_removed_disks: d.destroy,
+    });
+    _draft = null;
+    toast('Hardware saved.', 'ok');
+  } catch (e) {
+    toast(`Error: ${e.message}`, 'err');
+    setLoading(button, false);
+    return;
+  }
+  loadStatus();
 }
 
 function onListClick(event) {
   const item = event.target.closest('[data-machine]');
   if (!item) return;
-  if (item.dataset.machine !== _selected) closeConsole();
+  if (item.dataset.machine !== _selected) { closeConsole(); _draft = null; }
   _selected = item.dataset.machine;
   renderMachines();
 }
@@ -193,15 +362,7 @@ async function onSummaryClick(event) {
   const action = button.dataset.action;
   if (action === 'install') {
     button.disabled = true;
-    try {
-      await apiJSON('POST', `/api/vm/machines/${encodeURIComponent(_selected)}/install`, { iso: document.getElementById('f-install-iso').value });
-      toast('Started from the image, this once. Open the console to go on.', 'ok');
-      document.querySelector('#detail-body [data-tab=console]').click();
-      setTimeout(() => { if (!_rfb) toggleConsole(); }, 1500);
-    } catch (e) {
-      toast(`Error: ${e.message}`, 'err');
-    }
-    loadStatus();
+    await startInstall(_selected, document.getElementById('f-install-iso').value);
     return;
   }
   if (action === 'remove') {
@@ -221,7 +382,29 @@ async function onSummaryClick(event) {
   loadStatus();
 }
 
+async function startInstall(name, iso) {
+  try {
+    await apiJSON('POST', `/api/vm/machines/${encodeURIComponent(name)}/install`, { iso });
+    if (_installIso && _installIso.machine === name) _installIso = null;
+    toast('Started from the image, this once. Open the console to go on.', 'ok');
+    document.querySelector('#detail-body [data-tab=console]').click();
+    setTimeout(() => { if (!_rfb) toggleConsole(); }, 1500);
+  } catch (e) {
+    toast(`Error: ${e.message}`, 'err');
+  }
+  loadStatus();
+}
+
+function renderNewIsoHint() {
+  const iso = _status.isos.find((i) => i.name === document.getElementById('f-new-iso').value);
+  document.getElementById('new-iso-options').hidden = !iso;
+  document.getElementById('new-virtio').hidden = !(iso && iso.windows);
+}
+
 function openNew() {
+  document.getElementById('f-new-iso').innerHTML = '<option value="">None, I will choose later</option>' +
+    _status.isos.filter((i) => !i.drivers).map((i) => `<option value="${esc(i.name)}">${esc(i.name)}${i.windows ? ' (Windows)' : ''}</option>`).join('');
+  renderNewIsoHint();
   const select = document.getElementById('f-bridge');
   select.innerHTML = '<option value="">No network</option>' +
     _status.bridges.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
@@ -233,20 +416,35 @@ async function createMachine(event) {
   event.preventDefault();
   const name = document.getElementById('f-name').value.trim();
   const bridge = document.getElementById('f-bridge').value;
+  const iso = document.getElementById('f-new-iso').value;
+  const image = _status.isos.find((i) => i.name === iso);
+  const drivers = !!(image && image.windows && document.getElementById('f-new-virtio').checked);
+  const customize = !!(iso && document.getElementById('f-customize').checked);
   const btn = document.getElementById('btn-create');
   setLoading(btn, true, 'Creating…');
   try {
+    if (drivers && !_status.isos.some((i) => i.name === VIRTIO)) await getVirtio();
     await apiJSON('POST', '/api/vm/machines', {
       name,
       cpus: Number(document.getElementById('f-cpus').value),
       memory_mb: Number(document.getElementById('f-memory').value),
       disks: [{ size_gb: Number(document.getElementById('f-disk').value) }],
       nics: bridge ? [{ bridge }] : [],
+      cdroms: drivers ? [VIRTIO] : [],
     });
     closeModal('modal-new');
     event.target.reset();
     _selected = name;
+    _draft = null;
     toast(`${name} created.`, 'ok');
+    if (iso && customize) {
+      _installIso = { machine: name, iso };
+      await loadStatus();
+      document.querySelector('#detail-body [data-tab=hardware]').click();
+    } else if (iso) {
+      await loadStatus();
+      await startInstall(name, iso);
+    }
   } catch (e) {
     toast(`Error: ${e.message}`, 'err');
   }
