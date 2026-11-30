@@ -1,7 +1,7 @@
 """
 The hypervisor of the virtual machines module, from the edition's profile:
-libvirt with QEMU/KVM on Linux, QEMU with NVMM on FreeBSD. Nothing here knows which
-one it is talking to.
+QEMU on every edition, with KVM on Linux and NVMM on FreeBSD, run by
+bin/freedomnas-qemu-vm. Nothing here knows which one it is talking to.
 
 config.yaml (modules.vm) holds what was asked for, never how a backend does it:
 

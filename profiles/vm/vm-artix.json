@@ -1,56 +1,39 @@
 {
   "vm": {
-    "_note": "The hypervisor of the virtual machines module. list prints one <name><TAB>running|stopped per machine and fails when the hypervisor does not answer; configure tells it about the <pool>/vm dataset. definition_template, disk_template and nic_template turn the neutral machine record into the backend's definition. Every edition gives a machine the same hardware: UEFI, virtio disks and networks in the same PCI slots, plain VGA and one serial port. access_group is the system group whose members may use the hypervisor's own tools; empty when there is none.",
-    "backend": "libvirt with QEMU/KVM",
+    "_note": "The hypervisor of the virtual machines module: QEMU on every edition, here accelerated by KVM, run by the module's bin/freedomnas-qemu-vm (through sh, so that a package that drops its executable bit does not matter). list prints one <name><TAB>running|stopped per machine and fails when the hypervisor does not answer. A machine's definition is QEMU's arguments, one per line, from definition_template, disk_template and nic_template; every edition gives a machine the same hardware: UEFI, virtio disks and networks in the same PCI slots, plain VGA and one serial port. The UEFI firmware is the distribution's OVMF: #vars names the variables template each machine gets a copy of. access_group is kvm, the owner of /dev/kvm. Network cards are taps the script adds to the bridge.",
+    "backend": "QEMU with KVM",
     "console_note": "",
     "console_note_code": "",
     "packages": [
       "qemu-base",
-      "libvirt",
-      "edk2-ovmf",
-      "dnsmasq"
+      "edk2-ovmf"
     ],
-    "init_packages": {
-      "openrc": [
-        "libvirt-openrc"
-      ],
-      "dinit": [
-        "libvirt-dinit"
-      ],
-      "runit": [
-        "libvirt-runit"
-      ],
-      "s6": [
-        "libvirt-s6"
-      ]
-    },
-    "services": [
-      "libvirtd"
-    ],
-    "installed_check": "virsh --version",
-    "accel_check": "test -e /dev/kvm",
+    "init_packages": {},
+    "services": [],
+    "installed_check": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm check",
+    "accel_check": "test -c /dev/kvm && test -c /dev/net/tun",
     "dataset_ensure": "zfs list -H -o name {dataset} >/dev/null 2>&1 || zfs create {dataset}",
     "configure": "true",
-    "list": "out=$(LC_ALL=C virsh -c qemu:///system list --all) && printf '%s\\n' \"$out\" | awk 'NR>2 && NF {{ print $2 \"\\t\" ($3 == \"running\" ? \"running\" : \"stopped\") }}'",
+    "list": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm list",
     "disk_ensure": "zfs list -H -o name {zvol} >/dev/null 2>&1 || zfs create -s -V {size_gb}G {zvol}",
     "dataset_mountpoint": "zfs get -H -o value mountpoint {dataset}",
     "definition_write": "sh -c 'umask 077 && cat > \"$1.new\" && mv \"$1.new\" \"$1\"' definition_write {file}",
-    "definition_suffix": "xml",
-    "definition_template": "<domain type='kvm'>\n  <name>{name}</name>\n  <uuid>{uuid}</uuid>\n  <memory unit='MiB'>{memory_mb}</memory>\n  <vcpu>{cpus}</vcpu>\n  <cpu mode='host-passthrough'/>\n  <os firmware='efi'>\n    <type arch='x86_64' machine='pc'>hvm</type>\n  </os>\n  <features>\n    <acpi/>\n    <apic/>\n  </features>\n  <devices>\n{cdrom}{disks}{nics}    <controller type='usb' model='qemu-xhci'/>\n    <input type='tablet' bus='usb'/>\n    <serial type='pty'/>\n    <console type='pty'/>\n    <graphics type='vnc' autoport='yes' listen='127.0.0.1'/>\n    <video>\n      <model type='vga'/>\n    </video>\n    <memballoon model='none'/>\n  </devices>\n</domain>\n",
-    "disk_template": "    <disk type='block' device='disk'>\n      <driver name='qemu' type='raw' cache='none' io='native'/>\n      <source dev='/dev/zvol/{zvol}'/>\n      <target dev='vd{letter}' bus='virtio'/>\n      <boot order='{boot}'/>\n      <address type='pci' domain='0x0000' bus='0x00' slot='{slot:#04x}' function='0x0'/>\n    </disk>\n",
-    "nic_template": "    <interface type='bridge'>\n      <mac address='{mac}'/>\n      <source bridge='{bridge}'/>\n      <model type='virtio'/>\n      <address type='pci' domain='0x0000' bus='0x00' slot='{slot:#04x}' function='0x0'/>\n    </interface>\n",
+    "definition_suffix": "args",
+    "definition_template": "# FreedomNAS virtual machine {name}: QEMU's arguments, one per line\n#vars /usr/share/edk2/x64/OVMF_VARS.4m.fd\n-name\n{name}\n-uuid\n{uuid}\n-machine\npc,accel=kvm\n-cpu\nhost\n-smp\n{cpus}\n-m\n{memory_mb}\n-nodefaults\n-drive\nif=pflash,format=raw,unit=0,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd\n-drive\nif=pflash,format=raw,unit=1,file=@vars@\n-vga\nstd\n-device\nqemu-xhci,id=xhci\n-device\nusb-tablet,bus=xhci.0\n-serial\nunix:@run@/{name}.serial,server=on,wait=off\n{cdrom}{disks}{nics}",
+    "disk_template": "-drive\nfile=/dev/zvol/{zvol},format=raw,if=none,id=disk{index},cache=none\n-device\nvirtio-blk-pci,drive=disk{index},addr={slot:#04x},bootindex={boot}\n",
+    "nic_template": "#tap {mac} {bridge}\n-netdev\ntap,id=net{index},ifname=@tap:{mac}@,script=no,downscript=no\n-device\nvirtio-net-pci,netdev=net{index},mac={mac},addr={slot:#04x}\n",
     "bridge_ensure": "test -d /sys/class/net/{bridge}/bridge",
-    "define": "virsh -c qemu:///system define {file}",
+    "define": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm define {file}",
     "dataset_destroy": "zfs destroy -r {dataset}",
-    "start": "virsh -c qemu:///system start {name}",
-    "stop": "virsh -c qemu:///system shutdown {name}",
-    "poweroff": "virsh -c qemu:///system destroy {name}",
-    "undefine": "virsh -c qemu:///system undefine --nvram {name}",
-    "access_group": "libvirt",
+    "start": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm start {name}",
+    "stop": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm stop {name}",
+    "poweroff": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm poweroff {name}",
+    "undefine": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm undefine {name}",
+    "access_group": "kvm",
     "bridges_list": "ls -d /sys/class/net/*/bridge 2>/dev/null | awk -F/ '$5 ~ /^fnas_bridge/ {{print $5}}'",
     "dir_ensure": "mkdir -p {path}",
-    "cdrom_template": "    <disk type='file' device='cdrom'>\n      <driver name='qemu' type='raw'/>\n      <source file='{path}'/>\n      <target dev='hda' bus='ide'/>\n      <readonly/>\n      <boot order='1'/>\n    </disk>\n",
-    "install": "virsh -c qemu:///system start {name}",
-    "vnc_address": "virsh -c qemu:///system vncdisplay {name} | awk -F: 'NF == 2 {{print $1 \":\" 5900 + $2}}'"
+    "cdrom_template": "-drive\nfile={path},media=cdrom,readonly=on,if=none,id=cd0\n-device\nide-cd,drive=cd0,bootindex=1\n",
+    "install": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm start {name}",
+    "vnc_address": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm vnc {name}"
   }
 }

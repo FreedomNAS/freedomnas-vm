@@ -1,6 +1,6 @@
 {
   "vm": {
-    "_note": "The hypervisor of the virtual machines module: QEMU on every edition, here accelerated by NVMM (the freedomnas-nvmm kernel module), run by the module's bin/freedomnas-qemu-vm. list prints one <name><TAB>running|stopped per machine and fails when the hypervisor does not answer; configure loads nvmm at every boot. A machine's definition is QEMU's arguments, one per line, from definition_template, disk_template and nic_template; every edition gives a machine the same hardware: UEFI, virtio disks and networks in the same PCI slots, plain VGA and one serial port. access_group is nvmm: /dev/nvmm is root:nvmm 0660, the group made by freedomnas-nvmm with GID 402. accel_check refuses vmm (bhyve), which cannot run next to nvmm. bridge_ensure keeps a permanent tap (vmhold<N>) in the bridge: without it, every machine's tap joining or leaving changes the capabilities the bridge imposes on the network card, some cards reinitialise, and the NAS loses the network for seconds.",
+    "_note": "The hypervisor of the virtual machines module: QEMU on every edition, here accelerated by NVMM (the freedomnas-nvmm kernel module), run by the module's bin/freedomnas-qemu-vm (through sh, so that a package that drops its executable bit does not matter). list prints one <name><TAB>running|stopped per machine and fails when the hypervisor does not answer; configure loads nvmm at every boot. A machine's definition is QEMU's arguments, one per line, from definition_template, disk_template and nic_template; every edition gives a machine the same hardware: UEFI, virtio disks and networks in the same PCI slots, plain VGA and one serial port. access_group is nvmm: /dev/nvmm is root:nvmm 0660, the group made by freedomnas-nvmm with GID 402. accel_check refuses vmm (bhyve), which cannot run next to nvmm. bridge_ensure keeps a permanent tap (vmhold<N>) in the bridge: without it, every machine's tap joining or leaving changes the capabilities the bridge imposes on the network card, some cards reinitialise, and the NAS loses the network for seconds.",
     "backend": "QEMU with NVMM",
     "console_note": "",
     "console_note_code": "",
@@ -10,11 +10,11 @@
     ],
     "init_packages": {},
     "services": [],
-    "installed_check": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm check",
+    "installed_check": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 sh /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm check",
     "accel_check": "! kldstat -q -n vmm && kldload -n nvmm && test -c /dev/nvmm",
     "dataset_ensure": "zfs list -H -o name {dataset} >/dev/null 2>&1 || zfs create {dataset}",
     "configure": "case \" $(sysrc -n kld_list 2>/dev/null) \" in *\" nvmm \"*) ;; *) sysrc kld_list+=nvmm >/dev/null ;; esac && kldload -n nvmm",
-    "list": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm list",
+    "list": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 sh /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm list",
     "disk_ensure": "zfs list -H -o name {zvol} >/dev/null 2>&1 || zfs create -s -V {size_gb}G {zvol}",
     "dataset_mountpoint": "zfs get -H -o value mountpoint {dataset}",
     "definition_write": "sh -c 'umask 077 && cat > \"$1.new\" && mv \"$1.new\" \"$1\"' definition_write {file}",
@@ -23,17 +23,17 @@
     "disk_template": "-drive\nfile=/dev/zvol/{zvol},format=raw,if=none,id=disk{index},cache=none\n-device\nvirtio-blk-pci,drive=disk{index},addr={slot:#04x},bootindex={boot}\n",
     "nic_template": "#tap {mac} {bridge}\n-netdev\ntap,id=net{index},ifname=@tap:{mac}@,script=no,downscript=no\n-device\nvirtio-net-pci,netdev=net{index},mac={mac},addr={slot:#04x}\n",
     "bridge_ensure": "b={bridge}; h=vmhold${{b##*bridge}}; ifconfig $b >/dev/null && {{ ifconfig $h >/dev/null 2>&1 || {{ t=$(ifconfig tap create) && ifconfig $t name $h >/dev/null && ifconfig $h up && ifconfig $b addm $h; }}; }}",
-    "define": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm define {file}",
+    "define": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 sh /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm define {file}",
     "dataset_destroy": "zfs destroy -r {dataset}",
-    "start": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm start {name}",
-    "stop": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm stop {name}",
-    "poweroff": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm poweroff {name}",
-    "undefine": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm undefine {name}",
+    "start": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 sh /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm start {name}",
+    "stop": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 sh /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm stop {name}",
+    "poweroff": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 sh /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm poweroff {name}",
+    "undefine": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 sh /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm undefine {name}",
     "access_group": "nvmm",
     "bridges_list": "ifconfig -g bridge | awk '/^fnas_bridge/'",
     "dir_ensure": "mkdir -p {path}",
     "cdrom_template": "-drive\nfile={path},media=cdrom,readonly=on,if=none,id=cd0\n-device\nide-cd,drive=cd0,bootindex=1\n",
-    "install": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm start {name}",
-    "vnc_address": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm vnc {name}"
+    "install": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 sh /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm start {name}",
+    "vnc_address": "env FNVM_STATE=/var/db/freedomnas/vm FNVM_QEMU=/usr/local/bin/qemu-system-x86_64 sh /usr/local/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm vnc {name}"
   }
 }

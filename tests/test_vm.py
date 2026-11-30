@@ -1,5 +1,3 @@
-from xml.etree import ElementTree
-
 import pytest
 
 import vm
@@ -28,6 +26,7 @@ def test_a_pool_name_cannot_carry_a_command(engine):
 
 
 def test_a_stopped_service_is_started_and_a_running_one_left_alone(engine):
+    engine.section["services"] = ["example"]
     vm.prepare(engine, "tank")
     assert "services.start" not in engine.actions()
     engine.outputs[("services", "is_running")] = "no\n"
@@ -37,9 +36,20 @@ def test_a_stopped_service_is_started_and_a_running_one_left_alone(engine):
 
 def test_init_packages_follow_the_init_system():
     engine = FakeEngine("artix")
+    engine.section["init_packages"] = {"dinit": ["example-dinit"]}
     engine.init_system = "dinit"
     vm.install(engine)
-    assert "libvirt-dinit" in [kw["package_name"] for c, a, kw in engine.calls if a == "install"]
+    assert "example-dinit" in [kw["package_name"] for c, a, kw in engine.calls if a == "install"]
+
+
+@pytest.mark.parametrize("edition", ["debian", "arch", "artix", "void", "gentoo"])
+def test_linux_runs_qemu_with_kvm_and_no_libvirt(edition):
+    section = FakeEngine(edition).section
+    assert not any("libvirt" in p or "dnsmasq" in p for p in section["packages"]) and section["services"] == []
+    assert section["access_group"] == "kvm" and "/dev/kvm" in section["accel_check"]
+    for key in ("installed_check", "list", "define", "start", "stop", "poweroff", "undefine", "install", "vnc_address"):
+        assert " sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm " in section[key]
+        assert "FNVM_QEMU=/usr/bin/qemu-system-x86_64" in section[key]
 
 
 def test_machines_are_read_from_the_list(engine):
@@ -115,16 +125,17 @@ def test_a_bad_record_is_refused(name, change):
         vm.check_machine(name, {**MACHINE, **change})
 
 
-def test_libvirt_gets_the_standard_hardware():
-    root = ElementTree.fromstring(vm.definition(FakeEngine("debian"), "tank", "win", MACHINE))
-    assert root.findtext("name") == "win" and root.findtext("uuid") == UUID and root.findtext("vcpu") == "2"
-    assert root.find("os").get("firmware") == "efi" and root.find("os/type").get("machine") == "pc"
-    assert [d.find("source").get("dev") for d in root.iter("disk")] == [
-        "/dev/zvol/tank/vm/win/disk0", "/dev/zvol/tank/vm/win/disk1"]
-    assert [d.find("address").get("slot") for d in root.iter("disk")] == ["0x04", "0x05"]
-    nic = root.find("devices/interface")
-    assert nic.find("address").get("slot") == "0x06" and nic.find("mac").get("address") == "52:54:00:aa:bb:cc"
-    assert nic.find("source").get("bridge") == "fnas_bridge1" and nic.find("model").get("type") == "virtio"
+@pytest.mark.parametrize("edition, code", [
+    ("debian", "/usr/share/OVMF/OVMF_CODE_4M.fd"), ("arch", "/usr/share/edk2/x64/OVMF_CODE.4m.fd"),
+    ("void", "/usr/share/edk2/x64/OVMF_CODE.4m.fd"), ("gentoo", "/usr/share/edk2/OvmfX64/OVMF_CODE.fd"),
+])
+def test_qemu_on_linux_gets_kvm_its_firmware_and_the_same_hardware(edition, code):
+    freebsd = vm.definition(FakeEngine("freebsd"), "tank", "win", MACHINE).splitlines()
+    lines = vm.definition(FakeEngine(edition), "tank", "win", MACHINE).splitlines()
+    assert "pc,accel=kvm" in lines and any(line.endswith("file=" + code) for line in lines)
+    assert lines[1] == "#vars " + code.replace("CODE", "VARS")
+    keep = [line for line in freebsd if "nvmm" not in line and not line.startswith(("#vars", "if=pflash,format=raw,unit=0"))]
+    assert keep == [line for line in lines if "kvm" not in line and not line.startswith(("#vars", "if=pflash,format=raw,unit=0"))]
 
 
 def test_qemu_on_freebsd_gets_the_same_identity_and_hardware():
@@ -225,26 +236,26 @@ def test_status_shows_records_and_machines_it_did_not_make(engine):
 
 
 def test_set_up_puts_its_administrator_in_the_access_group_and_not_in_its_record(engine):
-    engine.outputs[("users", "group_exists")] = "libvirt:x:79:\n"
+    engine.outputs[("users", "group_exists")] = "kvm:x:78:\n"
     config = FakeConfig(users=[{"username": "sarah", "groups": [], "admin": True},
                                {"username": "mario", "groups": []}])
     vm.setup(engine, config, "tank", "sarah")
-    assert ("users", "add_to_group", {"username": "sarah", "group": "libvirt"}) in engine.calls
+    assert ("users", "add_to_group", {"username": "sarah", "group": "kvm"}) in engine.calls
     assert config.get_user("sarah")["groups"] == []
     shown = vm.status(engine, config)
-    assert shown["access_group"] == "libvirt" and shown["access_members"] == ["sarah"]
+    assert shown["access_group"] == "kvm" and shown["access_members"] == ["sarah"]
 
 
 def test_an_account_that_does_not_administer_never_joins_the_access_group(engine):
-    engine.outputs[("users", "group_exists")] = "libvirt:x:79:\n"
+    engine.outputs[("users", "group_exists")] = "kvm:x:78:\n"
     config = FakeConfig(users=[{"username": "mario", "groups": []}])
     vm.grant_access(engine, config, "mario")
     assert "users.add_to_group" not in engine.actions()
 
 
 def test_an_account_already_in_the_group_is_left_alone(engine):
-    engine.outputs[("users", "group_exists")] = "libvirt:x:79:\n"
-    engine.outputs[("users", "list_groups")] = "sarah wheel libvirt"
+    engine.outputs[("users", "group_exists")] = "kvm:x:78:\n"
+    engine.outputs[("users", "list_groups")] = "sarah wheel kvm"
     config = FakeConfig(users=[{"username": "sarah", "groups": [], "admin": True}])
     vm.grant_access(engine, config, "sarah")
     assert "users.add_to_group" not in engine.actions()
@@ -256,7 +267,7 @@ def test_a_missing_group_or_a_failure_does_not_stop_the_set_up_or_touch_the_reco
     vm.setup(engine, config, "tank", "sarah")
     assert "users.add_to_group" not in engine.actions() and config.get_user("sarah")["groups"] == []
     engine = FakeEngine(failing={("users", "add_to_group")})
-    engine.outputs[("users", "group_exists")] = "libvirt:x:79:\n"
+    engine.outputs[("users", "group_exists")] = "kvm:x:78:\n"
     vm.setup(engine, config, "tank", "sarah")
     assert config.get_module_config("vm")["enabled"] and config.get_user("sarah")["groups"] == []
 
@@ -351,13 +362,10 @@ def test_starting_from_an_image_is_only_this_once(store):
     assert "iso" not in config.get_module_config("vm")["machines"]["win"]
 
 
-def test_libvirt_boots_the_image_first_and_the_disks_after():
-    root = ElementTree.fromstring(vm.definition(FakeEngine("debian"), "tank", "win", MACHINE, "/tank/vm/.iso/a.iso"))
-    cdrom, *disks = list(root.iter("disk"))
-    assert cdrom.get("device") == "cdrom" and cdrom.find("source").get("file") == "/tank/vm/.iso/a.iso"
-    assert [d.find("boot").get("order") for d in [cdrom, *disks]] == ["1", "2", "3"]
-    assert [d.find("address").get("slot") for d in disks] == ["0x04", "0x05"]
-    assert not list(ElementTree.fromstring(vm.definition(FakeEngine("debian"), "tank", "win", MACHINE)).iter("readonly"))
+def test_the_image_boots_first_and_the_disks_after():
+    lines = vm.definition(FakeEngine("debian"), "tank", "win", MACHINE, "/tank/vm/.iso/a.iso").splitlines()
+    boots = [line.rsplit("bootindex=", 1)[1] for line in lines if "bootindex=" in line]
+    assert boots == ["1", "2", "3"] and "ide-cd,drive=cd0,bootindex=1" in lines
 
 
 def test_the_image_is_in_the_definition_only_when_asked():

@@ -1,13 +1,11 @@
 # FreedomNAS virtual machines module
 
 Community module `vm`, package `freedomnas-module-vm`: virtual machines on the
-NAS, with **libvirt and QEMU/KVM on Linux** and **QEMU with NVMM on FreeBSD**. The
+NAS, with **QEMU on every edition**: KVM on Linux, NVMM on FreeBSD. The
 backend comes from the edition's profile in `profiles/vm/`; the Python code
 does not know which one it is talking to.
 
-Published in the `dev` repositories of every edition. Still in development:
-the Linux editions use libvirt until they move to `freedomnas-qemu-vm` like
-FreeBSD.
+Published in the `dev` repositories of every edition, still in development.
 
 ## What it does today
 
@@ -18,10 +16,10 @@ The module so far:
 - The page shows the hypervisor's state, whether the processor's virtualization
   works, and the machines the hypervisor knows about.
 - The reconciler brings all of it back at boot, on any edition.
-- On Linux, the account that runs Set up joins the `libvirt` group, to use
-  `virsh` and virt-manager with its own login. It has to log out and back in
-  first: a session keeps the groups it started with. The WebUI does not need
-  this. On FreeBSD the group is `nvmm`, which owns `/dev/nvmm`.
+- The account that runs Set up joins the group that owns the accelerator:
+  `kvm` (`/dev/kvm`) on Linux, `nvmm` (`/dev/nvmm`) on FreeBSD. It has to log
+  out and back in first: a session keeps the groups it started with. The
+  WebUI does not need this.
 
 The page has the list of machines, and for the one selected a second menu.
 Summary, Hardware and Console work: create, start, shut down, power off and remove
@@ -50,8 +48,8 @@ vm:
 ```
 
 The reconciler turns each machine into the backend's own definition, using the
-templates in the edition's profile: a libvirt domain on Linux, a file of QEMU
-arguments on FreeBSD, run by `bin/freedomnas-qemu-vm`. It creates a disk that is missing, never resizes or removes
+templates in the edition's profile: a file of QEMU arguments, run by
+`bin/freedomnas-qemu-vm`, with the edition's accelerator and UEFI firmware. It creates a disk that is missing, never resizes or removes
 one, and starts a machine whose state is `up`.
 
 ## Moving a machine between editions
