@@ -5,9 +5,9 @@ NAS, with **libvirt and QEMU/KVM on Linux** and **QEMU with NVMM on FreeBSD**. T
 backend comes from the edition's profile in `profiles/vm/`; the Python code
 does not know which one it is talking to.
 
-**Not published.** The module is in no package repository, not even `dev`,
-and stays out until it is stable and works fully. To try it on a test machine,
-copy `modules/vm` and `profiles/vm` from this repository by hand.
+Published in the `dev` repositories of every edition. Still in development:
+the Linux editions use libvirt until they move to `freedomnas-qemu-vm` like
+FreeBSD.
 
 ## What it does today
 
@@ -21,7 +21,7 @@ The module so far:
 - On Linux, the account that runs Set up joins the `libvirt` group, to use
   `virsh` and virt-manager with its own login. It has to log out and back in
   first: a session keeps the groups it started with. The WebUI does not need
-  this, and FreeBSD has no such group: `/dev/nvmm` is for root only.
+  this. On FreeBSD the group is `nvmm`, which owns `/dev/nvmm`.
 
 The page has the list of machines, and for the one selected a second menu.
 Summary, Hardware and Console work: create, start, shut down, power off and remove

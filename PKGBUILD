@@ -1,6 +1,9 @@
 # Maintainer: FreedomNAS Team <dev@freedomnas.io>
 pkgbase=freedomnas-module-vm
 pkgname=(freedomnas-module-vm freedomnas-module-vm-openrc freedomnas-module-vm-dinit freedomnas-module-vm-runit freedomnas-module-vm-s6)
+_repo=freedomnas-module-vm
+_basever=0.1.0
+_ref=${FREEDOMNAS_REF:-dev}
 pkgver=0.1.0
 pkgrel=1
 pkgdesc="Virtual machines for FreedomNAS: libvirt on Linux, QEMU with NVMM on FreeBSD"
@@ -8,11 +11,26 @@ arch=('any')
 url="https://github.com/FreedomNAS/freedomnas-module-vm"
 license=('MPL-2.0')
 depends=('freedomnas-core>0.9.12' 'freedomnas-webui>0.9.12' 'qemu-base' 'libvirt' 'edk2-ovmf' 'dnsmasq')
-source=("git+https://github.com/FreedomNAS/freedomnas-module-vm.git#tag=v${pkgver}")
+makedepends=(git)
+case "${_ref}" in
+    v[0-9]*) _fragment="tag=${_ref}" ;;
+    *) _fragment="branch=${_ref}" ;;
+esac
+source=("git+https://github.com/FreedomNAS/${_repo}.git#${_fragment}")
 sha256sums=('SKIP')
 
+pkgver() {
+    cd "${srcdir}/${_repo}"
+    case "${_ref}" in
+        main|v[0-9]*) printf '%s' "${_basever}" ;;
+        *) printf '%s+%s.%s' "${_basever}" \
+               "$(git log -1 --format=%cd --date=format:%Y%m%d%H%M%S)" \
+               "$(git log -1 --format=%h)" ;;
+    esac
+}
+
 _install() {
-    cd "${srcdir}/freedomnas-module-vm"
+    cd "${srcdir}/${_repo}"
 
     mkdir -p "${pkgdir}/usr/lib/freedomnas/modules"
     mkdir -p "${pkgdir}/usr/lib/freedomnas/profiles"
