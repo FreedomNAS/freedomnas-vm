@@ -48,7 +48,8 @@ class FakeEngine:
         self.section = json.loads((REPO / f"profiles/vm/vm-{edition}.json").read_text())["vm"]
         self.failing = set(failing)
         self.calls = []
-        self.outputs = {("zfs", "pool_list"): "tank\t1\t2\n", ("services", "is_running"): "yes\n"}
+        self.outputs = {("zfs", "pool_list"): "tank\t1\t2\n", ("services", "is_running"): "yes\n",
+                        ("vm", "dataset_mountpoint"): "/tank/vm\n"}
 
     def get_profile_section(self, category):
         return self.section

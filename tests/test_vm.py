@@ -542,3 +542,24 @@ def test_an_image_in_a_cd_drive_is_not_removed(store):
     with pytest.raises(vm.VmError):
         vm.remove_iso(engine, ready({"win": {**MACHINE, "cdroms": ["w.iso"]}}), "w.iso")
     assert (folder / "w.iso").exists()
+
+
+def test_a_pool_mounted_nowhere_gives_the_dataset_a_mountpoint_of_its_own(engine):
+    engine.outputs[("vm", "dataset_mountpoint")] = "none\n"
+    with pytest.raises(vm.VmError):
+        vm.prepare(engine, "tank")
+    assert ("vm", "dataset_mountpoint_set",
+            {"mountpoint": "/var/lib/freedomnas/data/tank/vm", "dataset": "tank/vm"}) in engine.calls
+    assert "vm.dir_ensure" not in engine.actions()
+
+
+def test_a_mounted_dataset_keeps_its_mountpoint(engine):
+    vm.prepare(engine, "tank")
+    assert "vm.dataset_mountpoint_set" not in engine.actions()
+    assert ("vm", "dir_ensure", {"path": "/tank/vm/.iso"}) in engine.calls
+
+
+def test_a_definition_is_never_written_to_a_relative_path(engine):
+    engine.outputs[("vm", "dataset_mountpoint")] = "none\n"
+    with pytest.raises(vm.VmError):
+        vm._definition_file(engine, "tank", "win")

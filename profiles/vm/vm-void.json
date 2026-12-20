@@ -17,6 +17,8 @@
     "list": "env FNVM_STATE=/var/lib/freedomnas/vm FNVM_QEMU=/usr/bin/qemu-system-x86_64 sh /usr/lib/freedomnas/modules/vm/bin/freedomnas-qemu-vm list",
     "disk_ensure": "zfs list -H -o name {zvol} >/dev/null 2>&1 || zfs create -s -V {size_gb}G {zvol}",
     "dataset_mountpoint": "zfs get -H -o value mountpoint {dataset}",
+    "dataset_mountpoint_set": "zfs set mountpoint={mountpoint} {dataset}",
+    "data_mount_base": "/var/lib/freedomnas/data",
     "definition_write": "sh -c 'umask 077 && cat > \"$1.new\" && mv \"$1.new\" \"$1\"' definition_write {file}",
     "definition_suffix": "args",
     "definition_template": "# FreedomNAS virtual machine {name}: QEMU's arguments, one per line\n-name\n{name}\n-uuid\n{uuid}\n-machine\n{chipset},accel=kvm\n-cpu\nhost\n-smp\n{cpus}\n-m\n{memory_mb}\n-nodefaults\n{firmware}-vga\n{video}\n-device\nqemu-xhci,id=xhci\n-device\nusb-tablet,bus=xhci.0\n-serial\nunix:@run@/{name}.serial,server=on,wait=off\n{sata}{disks}{cdrom_controller}{cdroms}{nics}",

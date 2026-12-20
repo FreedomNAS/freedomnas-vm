@@ -186,12 +186,30 @@ def check_pool(engine, pool: Any) -> str:
     return text
 
 
+def mounted_at(engine, dataset: str) -> str:
+    """Where a dataset of the virtual machines is mounted; never a relative path."""
+    out, _ = engine.execute(CATEGORY, "dataset_mountpoint", dataset=dataset)
+    path = out.strip()
+    if not path.startswith("/"):
+        raise VmError(f"{dataset} is not mounted anywhere (mountpoint {path or 'unknown'})")
+    return path
+
+
 def prepare(engine, pool: str) -> None:
-    """The dataset of the virtual machines, the hypervisor told about it and started."""
-    engine.execute(CATEGORY, "dataset_ensure", dataset=dataset_of(pool))
-    engine.execute(CATEGORY, "configure", dataset=dataset_of(pool))
-    out, _ = engine.execute(CATEGORY, "dataset_mountpoint", dataset=dataset_of(pool))
-    engine.execute(CATEGORY, "dir_ensure", path=f"{out.strip()}/{ISO_FOLDER}")
+    """
+    The dataset of the virtual machines, the hypervisor told about it and
+    started. A pool mounted nowhere (mountpoint none or legacy) would leave
+    the dataset unmounted too, so it is mounted under the profile's
+    data_mount_base instead, as <base>/<pool>/vm.
+    """
+    dataset = dataset_of(pool)
+    engine.execute(CATEGORY, "dataset_ensure", dataset=dataset)
+    out, _ = engine.execute(CATEGORY, "dataset_mountpoint", dataset=dataset)
+    if not out.strip().startswith("/"):
+        mountpoint = f"{value(engine, 'data_mount_base').rstrip('/')}/{dataset}"
+        engine.execute(CATEGORY, "dataset_mountpoint_set", mountpoint=mountpoint, dataset=dataset)
+    engine.execute(CATEGORY, "configure", dataset=dataset)
+    engine.execute(CATEGORY, "dir_ensure", path=f"{mounted_at(engine, dataset)}/{ISO_FOLDER}")
     for name in value(engine, "services", []):
         engine.execute("services", "enable", service_name=name)
         out, _ = engine.execute("services", "is_running", check=False, service_name=name)
@@ -400,13 +418,11 @@ def definition(engine, pool: str, name: str, machine: Dict[str, Any], iso: Optio
 
 
 def _definition_file(engine, pool: str, name: str) -> str:
-    out, _ = engine.execute(CATEGORY, "dataset_mountpoint", dataset=f"{dataset_of(pool)}/{name}")
-    return f"{out.strip()}/{name}.{value(engine, 'definition_suffix')}"
+    return f"{mounted_at(engine, f'{dataset_of(pool)}/{name}')}/{name}.{value(engine, 'definition_suffix')}"
 
 
 def _iso_dir(engine, pool: str) -> Path:
-    out, _ = engine.execute(CATEGORY, "dataset_mountpoint", dataset=dataset_of(pool))
-    return Path(out.strip()) / ISO_FOLDER
+    return Path(mounted_at(engine, dataset_of(pool))) / ISO_FOLDER
 
 
 def _images(engine, pool: str, machine: Dict[str, Any]) -> List[str]:
@@ -552,8 +568,7 @@ def machine_action(engine, config, name: str, action: str) -> None:
 
 def iso_folder(engine, config) -> Path:
     section = _section_ready(config)
-    out, _ = engine.execute(CATEGORY, "dataset_mountpoint", dataset=dataset_of(section["pool"]))
-    return Path(out.strip()) / ISO_FOLDER
+    return Path(mounted_at(engine, dataset_of(section["pool"]))) / ISO_FOLDER
 
 
 def clean_iso_name(name: Any) -> str:

@@ -9,10 +9,10 @@ from conftest import PROFILES, REPO
 from freedomnas.engine import FreedomNASEngine
 
 EDITIONS = ["arch", "artix", "debian", "freebsd", "gentoo", "void"]
-NOT_COMMANDS = {"access_group", "backend", "packages", "init_packages", "services", "definition_suffix",
+NOT_COMMANDS = {"data_mount_base", "access_group", "backend", "packages", "init_packages", "services", "definition_suffix",
                 "definition_template", "disk_templates", "nic_templates", "cdrom_template", "firmware_templates",
                 "chipsets", "video_models", "sata_controller"}
-VALUES = {"dataset": "tank/vm", "zvol": "tank/vm/a/disk0", "size_gb": 8, "file": "/tank/vm/a/a.conf", "bridge": "br0", "name": "a", "iso": "a.iso", "path": "/p"}
+VALUES = {"dataset": "tank/vm", "zvol": "tank/vm/a/disk0", "size_gb": 8, "file": "/tank/vm/a/a.conf", "bridge": "br0", "name": "a", "iso": "a.iso", "path": "/p", "mountpoint": "/tank/vm"}
 
 
 def engine_for(profile_dir, edition):

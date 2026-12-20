@@ -12,7 +12,10 @@ Published in the `dev` repositories of every edition, still in development.
 The module so far:
 
 - **Set up** installs the edition's hypervisor and prepares the `<pool>/vm`
-  dataset on the chosen pool.
+  dataset on the chosen pool. A pool mounted nowhere (mountpoint `none` or `legacy`) gets
+  the dataset mounted under the profile's `data_mount_base`
+  (`/var/lib/freedomnas/data`, FreeBSD `/var/db/freedomnas/data`) as
+  `<base>/<pool>/vm`; a definition or image is never written to a relative path.
 - The page shows the hypervisor's state, whether the processor's virtualization
   works, and the machines the hypervisor knows about.
 - The reconciler brings all of it back at boot, on any edition.
