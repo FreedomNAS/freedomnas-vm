@@ -31,7 +31,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
-from api.deps import authenticate, get_config, get_engine, is_administrator, verify_credentials
+from api.deps import authenticate, get_config, get_engine, is_administrator, session_account, verify_credentials
 
 
 def _load(stem: str):
@@ -172,8 +172,14 @@ async def remove_iso(name: str, username: str = Depends(authenticate)):
 async def _console_login(websocket: WebSocket) -> bool:
     try:
         message = json.loads(await asyncio.wait_for(websocket.receive_text(), timeout=30))
-        username, _, password = base64.b64decode(message.get("auth", "")).decode().partition(":")
-    except (asyncio.TimeoutError, WebSocketDisconnect, ValueError, AttributeError, KeyError):
+    except (asyncio.TimeoutError, WebSocketDisconnect, ValueError):
+        return False
+    session = session_account(websocket)
+    if session:
+        return is_administrator(session)
+    try:
+        username, _, password = base64.b64decode(message.get("auth") or "").decode().partition(":")
+    except (ValueError, AttributeError):
         return False
     return bool(username) and await asyncio.to_thread(verify_credentials, username, password) and is_administrator(username)
 

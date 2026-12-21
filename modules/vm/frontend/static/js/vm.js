@@ -501,7 +501,6 @@ function uploadIso(event) {
   line.hidden = false;
   const request = new XMLHttpRequest();
   request.open('POST', `/api/vm/isos?name=${encodeURIComponent(file.name)}`);
-  request.setRequestHeader('Authorization', `Basic ${Auth.get()}`);
   request.upload.onprogress = (e) => { line.textContent = `Uploading ${file.name}: ${Math.round(100 * e.loaded / e.total)}%`; };
   request.onload = () => {
     let detail = '';
@@ -560,7 +559,7 @@ function toggleConsole() {
   socket.binaryType = 'arraybuffer';
   _socket = socket;
   line.textContent = 'Connecting…';
-  socket.onopen = () => socket.send(JSON.stringify({ auth: Auth.get() }));
+  socket.onopen = () => socket.send(JSON.stringify({}));
   socket.onclose = () => { _socket = null; if (!_rfb) line.textContent = line.textContent === 'Connecting…' ? 'The console did not answer.' : line.textContent; };
   socket.onmessage = (event) => {
     let answer = {};
