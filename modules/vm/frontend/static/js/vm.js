@@ -371,7 +371,7 @@ async function onSummaryClick(event) {
     openModal('modal-remove');
     return;
   }
-  if (action === 'poweroff' && !await confirm(`Power off ${_selected}`,
+  if (action === 'poweroff' && !await confirm(`Power off ${esc(_selected)}`,
     'The machine stops at once, like pulling the plug. What the guest has not saved is lost.', 'Power off')) return;
   button.disabled = true;
   try {
@@ -530,7 +530,7 @@ async function onIsoClick(event) {
   const button = event.target.closest('[data-iso]');
   if (!button) return;
   const name = button.dataset.iso;
-  if (!await confirm(`Remove ${name}`, 'The image file is deleted from the pool.', 'Remove')) return;
+  if (!await confirm(`Remove ${esc(name)}`, 'The image file is deleted from the pool.', 'Remove')) return;
   try {
     await apiJSON('DELETE', `/api/vm/isos/${encodeURIComponent(name)}`);
   } catch (e) {
